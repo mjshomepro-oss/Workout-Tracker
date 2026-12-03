@@ -1181,6 +1181,10 @@ body {
         <label class="fl-lbl">Potassium (mg)</label>
         <input class="fi" id="f-potassium" type="number" inputmode="numeric" placeholder="0">
       </div>
+      <div>
+        <label class="fl-lbl">Saturated Fat (g)</label>
+        <input class="fi" id="f-satfat" type="number" inputmode="decimal" placeholder="auto">
+      </div>
     </div>
 
     <div class="fl">
@@ -1221,21 +1225,24 @@ const nowD  = new Date();
 const TODAY = `${nowD.getFullYear()}-${String(nowD.getMonth()+1).padStart(2,'0')}-${String(nowD.getDate()).padStart(2,'0')}`;
 const DOW   = nowD.getDay();
 
+// Saturated fat (12/2/2026, LDL 156 on that day's labs): daily limit = 6% of a 2,400-calorie day (AHA, for lowering LDL).
+const SAT_LIMIT = 16;
 // ── Staples ───────────────────────────────────────────
+// sat = saturated fat: milk fat is ~60% saturated (shake), labels for the packaged ones.
 const STAPLES = [
-  { name:'WO Shake (milk)',  cal:330, prot:38, sugar:2, fat:6,   carbs:16, fiber:0,  sodium:230, potassium:500  },
-  { name:'WO Shake (water)', cal:120, prot:24, sugar:1, fat:1.5, carbs:4,  fiber:0,  sodium:130, potassium:150  },
-  { name:'Iced Coffee',      cal:40,  prot:1,  sugar:1, fat:0.5, carbs:2,  fiber:0,  sodium:20,  potassium:50   },
-  { name:'Quest Bar',        cal:190, prot:21, sugar:1, fat:8,   carbs:22, fiber:14, sodium:270, potassium:100  },
-  { name:'Gatorlyte Powder',              cal:45,  prot:0,  sugar:9, fat:0,   carbs:10, fiber:0,  sodium:420, potassium:280  },
-  { name:'Baked Sweet Potato with Butter',          cal:230, prot:3,  sugar:0, fat:12, carbs:30, fiber:5, sodium:355, potassium:540 },
-  { name:'Wild Planet Pink Salmon (full can, 2 srv)', cal:180, prot:36, sugar:0, fat:4,  carbs:0,  fiber:0, sodium:170, potassium:658 },
-  { name:'Gala Apple (medium)',  cal:95, prot:0.5, sugar:0, fat:0.3, carbs:25, fiber:4.4, sodium:2, potassium:195 },
-  { name:"Campbell's Chicken Noodle Soup Cup (1 container)", cal:140, prot:6, sugar:0, fat:4, carbs:21, fiber:1, sodium:730, potassium:1050 },
+  { name:'WO Shake (milk)',  cal:330, prot:38, sugar:2, fat:6,   carbs:16, fiber:0,  sodium:230, potassium:500, sat:3.6 },
+  { name:'WO Shake (water)', cal:120, prot:24, sugar:1, fat:1.5, carbs:4,  fiber:0,  sodium:130, potassium:150, sat:0.5 },
+  { name:'Iced Coffee',      cal:40,  prot:1,  sugar:1, fat:0.5, carbs:2,  fiber:0,  sodium:20,  potassium:50, sat:0.3 },
+  { name:'Quest Bar',        cal:190, prot:21, sugar:1, fat:8,   carbs:22, fiber:14, sodium:270, potassium:100, sat:2.5 },
+  { name:'Gatorlyte Powder',              cal:45,  prot:0,  sugar:9, fat:0,   carbs:10, fiber:0,  sodium:420, potassium:280, sat:0 },
+  { name:'Baked Sweet Potato with Butter',          cal:230, prot:3,  sugar:0, fat:12, carbs:30, fiber:5, sodium:355, potassium:540, sat:7 },
+  { name:'Wild Planet Pink Salmon (full can, 2 srv)', cal:180, prot:36, sugar:0, fat:4,  carbs:0,  fiber:0, sodium:170, potassium:658, sat:1 },
+  { name:'Gala Apple (medium)',  cal:95, prot:0.5, sugar:0, fat:0.3, carbs:25, fiber:4.4, sodium:2, potassium:195, sat:0 },
+  { name:"Campbell's Chicken Noodle Soup Cup (1 container)", cal:140, prot:6, sugar:0, fat:4, carbs:21, fiber:1, sodium:730, potassium:1050, sat:1 },
   // Quaker rice cakes, 7 at a time (labels 11/5/26)
-  { name:'Rice Cakes – Lightly Salted (7)',  cal:245, prot:3, sugar:0,  fat:0, carbs:49, fiber:0, sodium:105, potassium:210 },
-  { name:'Rice Cakes – Apple Cinnamon (7)',  cal:350, prot:3, sugar:21, fat:0, carbs:77, fiber:0, sodium:0,   potassium:210 },
-  { name:'Rice Cakes – Chocolate Crunch (7)', cal:420, prot:7, sugar:21, fat:7, carbs:84, fiber:0, sodium:280, potassium:280 },
+  { name:'Rice Cakes – Lightly Salted (7)',  cal:245, prot:3, sugar:0,  fat:0, carbs:49, fiber:0, sodium:105, potassium:210, sat:0 },
+  { name:'Rice Cakes – Apple Cinnamon (7)',  cal:350, prot:3, sugar:21, fat:0, carbs:77, fiber:0, sodium:0,   potassium:210, sat:0 },
+  { name:'Rice Cakes – Chocolate Crunch (7)', cal:420, prot:7, sugar:21, fat:7, carbs:84, fiber:0, sodium:280, potassium:280, sat:1.4 },
 ];
 const STAPLE_NAMES = new Set(STAPLES.map(s => s.name));
 
@@ -1248,13 +1255,13 @@ let pendingStaple = null;
 // Base = 2 fruit & veg servings (2 cups raw kale). Toppings and fruit are picked with amounts.
 // 12/2/2026: goat cheese left the base (LDL 156 on the 12/2 labs; 1.5 oz = ~6 g saturated fat) and became an optional
 // topping; chickpeas added in its place. Base without cheese = 205 - 112 cal etc.
-const SALAD_BASE = { cal: 93, prot: 2.6, carbs: 12.0, fiber: 2.2, fat: 5.1, sugar: 5.8, sodium: 168, potassium: 314, prod: 2 };
+const SALAD_BASE = { cal: 93, prot: 2.6, carbs: 12.0, fiber: 2.2, fat: 5.1, sat: 0.7, sugar: 5.8, sodium: 168, potassium: 314, prod: 2 };   // sat: olive oil 0.6 + kale 0.1
 // Chickpeas per 1 cup (160 g), USDA SR Legacy 173801 "canned, drained, rinsed in tap water"
 // (138 cal / 7.04 P / 22.9 C / 6.3 Fb / 2.47 F / 212 Na / 109 K per 100 g). 1/4 cup = 40 g = 55 cal.
 // Not counted as a fruit & veg serving (pulses sit with the fiber goal, not the produce count).
-const SALAD_CHICK = { cal: 221, prot: 11.3, carbs: 36.6, fiber: 10.1, fat: 4.0, sodium: 339, potassium: 174 };
+const SALAD_CHICK = { cal: 221, prot: 11.3, carbs: 36.6, fiber: 10.1, fat: 4.0, sat: 0.34, sodium: 339, potassium: 174 };
 // Goat cheese per 1 oz (same Montchevre numbers the old base used: 1.5 oz = 112 cal / 7.8 P / 9 F / 195 Na / 10 K)
-const SALAD_GOAT = { cal: 75, prot: 5.2, carbs: 0, fiber: 0, fat: 6.0, sodium: 130, potassium: 7 };
+const SALAD_GOAT = { cal: 75, prot: 5.2, carbs: 0, fiber: 0, fat: 6.0, sat: 4.0, sodium: 130, potassium: 7 };
 const GOAT_AMTS = [[0.5, '&frac12;'], [1, '1'], [1.5, '1&frac12;'], [2, '2']];   // oz
 // fruit per 1 cup (USDA SR Legacy); 1/2 cup = 1 fruit serving
 const ORANGE_AMTS = [[0.25, '&frac14;'], [0.5, '&frac12;'], [0.75, '&frac34;'], [1, '1'], [1.5, '1&frac12;'], [2, '2']];   // navel oranges
@@ -1281,7 +1288,7 @@ function setSaladSize(k, s) {
   const p = document.getElementById('salad-picker'); if (p) p.scrollIntoView({ block: 'nearest' });
 }
 // walnuts per 1 tbsp chopped (7.5 g)
-const SALAD_WALNUT = { cal: 49, prot: 1.1, carbs: 1.0, fiber: 0.5, fat: 4.9, sodium: 0, potassium: 33 };
+const SALAD_WALNUT = { cal: 49, prot: 1.1, carbs: 1.0, fiber: 0.5, fat: 4.9, sat: 0.46, sodium: 0, potassium: 33 };
 const CUP_AMTS = [[0.125, '&#8539;'], [0.25, '&frac14;'], [1 / 3, '&#8531;'], [0.5, '&frac12;'], [2 / 3, '&#8532;'], [0.75, '&frac34;'], [1, '1']];
 const CUP_TXT = { 0.125: '1/8', 0.25: '1/4', 0.5: '1/2', 0.75: '3/4', 1: '1' };
 const cupTxt = c => CUP_TXT[c] || (Math.abs(c - 1 / 3) < 0.01 ? '1/3' : Math.abs(c - 2 / 3) < 0.01 ? '2/3' : String(c));
@@ -1316,7 +1323,7 @@ function setSaladAmt(k, v) {
 }
 function saladTotal() {
   const t = { ...SALAD_BASE };
-  const add = (src, mult) => ['cal', 'prot', 'carbs', 'fiber', 'fat', 'sodium', 'potassium'].forEach(f => { t[f] += src[f] * mult; });
+  const add = (src, mult) => ['cal', 'prot', 'carbs', 'fiber', 'fat', 'sat', 'sodium', 'potassium'].forEach(f => { t[f] += (src[f] || 0) * mult; });
   for (const [k, cups] of Object.entries(saladSel.fruit)) {
     const f = SALAD_FRUITS.find(x => x.k === k); if (!f) continue;
     add(fruitVals(f), cups); t.prod += cups * (f.prodPer || 2);
@@ -1324,7 +1331,7 @@ function saladTotal() {
   if (saladSel.walnut) add(SALAD_WALNUT, saladSel.walnut);
   if (saladSel.chick) add(SALAD_CHICK, saladSel.chick);
   if (saladSel.goat) add(SALAD_GOAT, saladSel.goat);
-  ['prot', 'carbs', 'fiber', 'fat'].forEach(f => { t[f] = Math.round(t[f] * 10) / 10; });
+  ['prot', 'carbs', 'fiber', 'fat', 'sat'].forEach(f => { t[f] = Math.round(t[f] * 10) / 10; });
   t.cal = Math.round(t.cal); t.sodium = Math.round(t.sodium); t.potassium = Math.round(t.potassium);
   t.prod = Math.round(t.prod * 4) / 4;
   return t;
@@ -1376,7 +1383,7 @@ function renderSalad() {
     row('goat', 'Goat cheese', g ? `${(GOAT_AMTS.find(a => a[0] === g) || [g, g])[1]} oz &middot; +${Math.round(SALAD_GOAT.cal * g)} cal` : '', `${SALAD_GOAT.cal} cal / oz`, gPicker) + `</div>`;
   const t = saladTotal();
   document.getElementById('salad-total').innerHTML =
-    `<b style="font-size:14px">${t.cal} cal</b> &middot; ${t.prot} g protein &middot; ${t.fiber} g fiber &middot; ${t.fat} g fat<br>
+    `<b style="font-size:14px">${t.cal} cal</b> &middot; ${t.prot} g protein &middot; ${t.fiber} g fiber &middot; ${t.fat} g fat (${t.sat} g saturated)<br>
      <span style="color:var(--muted)">${t.carbs} g carbs &middot; ${t.sugar} g added sugar (honey) &middot; ${t.sodium} mg sodium &middot; ${t.potassium} mg potassium</span><br>
      <span style="color:var(--accent)">${t.prod} fruit &amp; veg servings</span>`;
 }
@@ -1396,7 +1403,7 @@ async function logSalad() {
   const rows = await sbPost('food_log', {
     log_date: ntDateStr(), meal_time: meal, food_name: name,
     calories: t.cal, protein_g: t.prot, added_sugar_g: t.sugar, fat_g: t.fat, carbs_g: t.carbs, fiber_g: t.fiber,
-    sodium_mg: t.sodium, potassium_mg: t.potassium,
+    sodium_mg: t.sodium, potassium_mg: t.potassium, sat_fat_g: t.sat,
     sc_produce: t.prod, sc_red_oz: 0, sc_processed: false, sc_fish: false, sc_checked_at: new Date().toISOString(),
   });
   if (Array.isArray(rows) && rows[0]) foods.push(rows[0]);
@@ -1524,7 +1531,7 @@ async function applyStapleFraction(frac) {
   const s = pendingStaple; pendingStaple = null;
   const r = v => Math.round(v * frac * 10) / 10;
   saltLevel = 'none';
-  relogItem(s.name, r(s.cal), r(s.prot), r(s.sugar), r(s.fat), r(s.carbs), r(s.fiber), Math.round(s.sodium * frac), Math.round(s.potassium * frac));
+  relogItem(s.name, r(s.cal), r(s.prot), r(s.sugar), r(s.fat), r(s.carbs), r(s.fiber), Math.round(s.sodium * frac), Math.round(s.potassium * frac), r(s.sat || 0));
   await saveFood();
 }
 
@@ -3571,11 +3578,12 @@ function totals() {
     prot:   a.prot   + parseFloat(e.protein_g||0),
     sugar:  a.sugar  + parseFloat(e.added_sugar_g||0),
     fat:       a.fat       + parseFloat(e.fat_g||0),
+    sat:       a.sat       + parseFloat(e.sat_fat_g||0),
     carbs:     a.carbs     + parseFloat(e.carbs_g||0),
     fiber:     a.fiber     + parseFloat(e.fiber_g||0),
     sodium:    a.sodium    + (parseInt(e.sodium_mg)||0),
     potassium: a.potassium + (parseInt(e.potassium_mg)||0),
-  }), {cal:0, prot:0, sugar:0, fat:0, carbs:0, fiber:0, sodium:0, potassium:0});
+  }), {cal:0, prot:0, sugar:0, fat:0, sat:0, carbs:0, fiber:0, sodium:0, potassium:0});
 }
 function target() { return calBase(ntDateStr()); }
 // Sodium bonus from measured heart-rate effort (sweat proxy):
@@ -4650,15 +4658,15 @@ function drawNaStaircase(sodium, laborBonus) {
 // Fruit & veg and meat use Claude's checked numbers when an entry has them, else the name estimate.
 const FILL_IDEAS = [
   // name, what it adds; produce = servings; fish = fatty fish; gentle = easy on his gut
-  { n: 'Kale salad + chickpeas + 1 cup blueberries', cal: 281, prot: 7.6, fiber: 8.8, prod: 4, k: 505, na: 254, sugar: 5.8 },
-  { n: 'Can of Wild Planet salmon', cal: 180, prot: 36, fiber: 0, prod: 0, k: 658, na: 170, sugar: 0, fish: true },
-  { n: 'WO shake (2% milk)', cal: 330, prot: 38, fiber: 0, prod: 0, k: 500, na: 230, sugar: 2 },
-  { n: 'Quest bar', cal: 190, prot: 21, fiber: 14, prod: 0, k: 100, na: 270, sugar: 1, quest: true },
+  { n: 'Kale salad + chickpeas + 1 cup blueberries', sat: 1.3, cal: 281, prot: 7.6, fiber: 8.8, prod: 4, k: 505, na: 254, sugar: 5.8 },
+  { n: 'Can of Wild Planet salmon', sat: 1, cal: 180, prot: 36, fiber: 0, prod: 0, k: 658, na: 170, sugar: 0, fish: true },
+  { n: 'WO shake (2% milk)', sat: 3.6, cal: 330, prot: 38, fiber: 0, prod: 0, k: 500, na: 230, sugar: 2 },
+  { n: 'Quest bar', sat: 2.5, cal: 190, prot: 21, fiber: 14, prod: 0, k: 100, na: 270, sugar: 1, quest: true },
   { n: 'Orange', cal: 86, prot: 2, fiber: 4, prod: 1, k: 330, na: 0, sugar: 0 },
   { n: '2 kiwis', cal: 85, prot: 2, fiber: 4, prod: 2, k: 430, na: 0, sugar: 0 },
   { n: '1 cup blueberries', cal: 85, prot: 1, fiber: 4, prod: 2, k: 115, na: 0, sugar: 0 },
   { n: 'Raw carrots + broccoli', cal: 60, prot: 3, fiber: 4, prod: 2, k: 450, na: 60, sugar: 0 },
-  { n: 'Sweet potato with olive oil', cal: 220, prot: 3, fiber: 5, prod: 1, k: 540, na: 70, sugar: 0 },
+  { n: 'Sweet potato with olive oil', sat: 1.3, cal: 220, prot: 3, fiber: 5, prod: 1, k: 540, na: 70, sugar: 0 },
 ];
 let fillWeek = null;          // { key, foods, daily } for this week before the viewed day
 let fillWeekLoading = false;
@@ -4705,7 +4713,7 @@ function fillCardHTML(t, calLeft) {
   redOz = Math.round(redOz * 2) / 2;
 
   const need = { prot: Math.max(0, 150 - t.prot), fiber: Math.max(0, 30 - t.fiber), prod: Math.max(0, 5 - prod), k: Math.max(0, 3500 - t.potassium) };
-  const room = { cal: calLeft, sugar: 36 - t.sugar, na: sodiumTarget() - t.sodium };
+  const room = { cal: calLeft, sugar: 36 - t.sugar, na: sodiumTarget() - t.sodium, sat: SAT_LIMIT - t.sat };
   const C = { ok: 'var(--accent)', warn: 'var(--yellow)', bad: 'var(--red)', mute: 'var(--muted)' };
   const chip = (label, val, st) => `<div style="flex:1 1 0;min-width:0;background:var(--surface2);border-radius:8px;padding:6px 7px">
       <div style="font-size:10px;color:var(--muted)">${label}</div>
@@ -4713,11 +4721,11 @@ function fillCardHTML(t, calLeft) {
   const toGo = (v, unit, fmt) => { const r = fmt ? fmt(v) : Math.round(v); return r <= 0 ? ['&#10003; done', 'ok'] : [`+${r.toLocaleString()}${unit}`, 'mute']; };
   const left = (v, unit, warnAt) => v < 0 ? [`${Math.abs(Math.round(v)).toLocaleString()}${unit} over`, 'bad'] : [`${Math.round(v).toLocaleString()}${unit}`, v < warnAt ? 'warn' : 'ok'];
   const [pv, ps] = toGo(need.prot, ' g'), [fv, fs] = toGo(need.fiber, ' g'), [vv, vs] = toGo(need.prod, '', v => Math.round(v * 2) / 2), [kv, ks] = toGo(need.k, ' mg', v => Math.round(v / 50) * 50);
-  const [cv, cs] = left(room.cal, '', 300), [sv, ss] = left(room.sugar, ' g', 8), [nv, ns] = left(room.na, ' mg', 400);
+  const [cv, cs] = left(room.cal, '', 300), [sv, ss] = left(room.sugar, ' g', 8), [nv, ns] = left(room.na, ' mg', 400), [tv, ts] = left(room.sat, ' g', 4);
 
   // ideas: greedy pick of up to 3 that fit the calories left and close the biggest gaps
   const ideas = [];
-  const g = { ...need }, cal = { left: room.cal }, sug = { left: room.sugar }, na = { left: room.na };
+  const g = { ...need }, cal = { left: room.cal }, sug = { left: room.sugar }, na = { left: room.na }, satL = { left: room.sat };
   const questToday = foods.some(f => /quest/i.test(f.food_name));
   const hr = new Date().getHours();
   for (let i = 0; i < 3; i++) {
@@ -4728,6 +4736,7 @@ function fillCardHTML(t, calLeft) {
       if (it.cal > Math.max(cal.left, 0) + 60) continue;
       if (it.sugar > Math.max(sug.left, 0)) continue;
       if (it.na > Math.max(na.left, 0) + 100) continue;
+      if ((it.sat || 0) >= 2 && it.sat > Math.max(satL.left, 0)) continue;   // no cheese/milk ideas once the saturated fat room is gone
       let sc = Math.min(it.prot, g.prot) / 10 + Math.min(it.fiber, g.fiber) / 3 + Math.min(it.prod, g.prod) * 1.2 + Math.min(it.k, g.k) / 600;
       if (it.fish && !fishToday && fishDays < 2) sc += 2;     // 2 fish days a week
       if (it.fish && fishToday) sc -= 3;
@@ -4737,7 +4746,7 @@ function fillCardHTML(t, calLeft) {
     if (!best || bestScore < 0.6) break;
     ideas.push(best);
     g.prot = Math.max(0, g.prot - best.prot); g.fiber = Math.max(0, g.fiber - best.fiber); g.prod = Math.max(0, g.prod - best.prod); g.k = Math.max(0, g.k - best.k);
-    cal.left -= best.cal; sug.left -= best.sugar; na.left -= best.na;
+    cal.left -= best.cal; sug.left -= best.sugar; na.left -= best.na; satL.left -= best.sat || 0;
   }
   const adds = it => [it.prot >= 5 ? `+${it.prot} g protein` : '', it.prod ? `+${it.prod} fruit &amp; veg` : '', it.fiber >= 3 ? `+${it.fiber} g fiber` : '', it.fish ? 'fish day' : ''].filter(Boolean).join(', ');
   const o3 = !daily?.omega3_am ? '2 fish-oil softgels this morning' : (!daily?.omega3_pm && !daily?.omega3_fish && hr >= 15) ? '2 fish-oil softgels at dinner (or salmon)' : '';
@@ -4755,7 +4764,7 @@ function fillCardHTML(t, calLeft) {
         <div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:4px">Still to go</div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">${chip('Protein', pv, ps)}${chip('Fiber', fv, fs)}${chip('Fruit &amp; veg', vv, vs)}${chip('Potassium', kv, ks)}</div>
         <div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:10px 0 4px">Room left</div>
-        <div style="display:flex;gap:6px;flex-wrap:wrap">${chip('Calories', cv, cs)}${chip('Added sugar', sv, ss)}${chip('Sodium', nv, ns)}</div>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${chip('Calories', cv, cs)}${chip('Added sugar', sv, ss)}${chip('Sat fat', tv, ts)}${chip('Sodium', nv, ns)}</div>
         ${wkTxt}
         ${o3 || ideas.length ? `<div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 4px">To fill it out</div>` : ''}
         ${o3 ? `<div style="font-size:12px;padding:3px 0">&#937; ${o3}</div>` : ''}
@@ -4797,6 +4806,7 @@ function render() {
   const calClr      = remaining < 0 ? 'var(--red)' : remaining < 300 ? 'var(--yellow)' : 'var(--blue)';
   const protClr  = t.prot  >= 150 ? 'var(--accent)'  : 'var(--yellow)';
   const sugarClr = t.sugar > 36   ? 'var(--red)'    : 'var(--accent)';
+  const satClr   = t.sat > SAT_LIMIT ? 'var(--red)' : t.sat > SAT_LIMIT - 3 ? 'var(--yellow)' : 'var(--accent)';
 
   const grouped = {};
   MEALS.forEach(m => { grouped[m] = []; });
@@ -4811,7 +4821,7 @@ function render() {
           <div class="food-row">
             <div class="food-info">
               <div class="food-name-tx">${e.food_name}</div>
-              <div class="food-mac">${parseFloat(e.protein_g||0).toFixed(0)}g P &middot; ${parseFloat(e.added_sugar_g||0).toFixed(0)}g S${parseFloat(e.fat_g||0) ? ` &middot; ${parseFloat(e.fat_g).toFixed(0)}g F` : ''}${parseFloat(e.carbs_g||0) ? ` &middot; ${parseFloat(e.carbs_g).toFixed(0)}g C` : ''}${parseFloat(e.fiber_g||0) ? ` &middot; ${parseFloat(e.fiber_g).toFixed(0)}g Fb` : ''}${parseInt(e.sodium_mg||0) ? ` &middot; ${parseInt(e.sodium_mg)}mg Na` : ''}${parseInt(e.potassium_mg||0) ? ` &middot; ${parseInt(e.potassium_mg)}mg K` : ''}</div>
+              <div class="food-mac">${parseFloat(e.protein_g||0).toFixed(0)}g P &middot; ${parseFloat(e.added_sugar_g||0).toFixed(0)}g S${parseFloat(e.fat_g||0) ? ` &middot; ${parseFloat(e.fat_g).toFixed(0)}g F${parseFloat(e.sat_fat_g||0) >= 0.5 ? ` (${parseFloat(e.sat_fat_g).toFixed(0)} sat)` : ''}` : ''}${parseFloat(e.carbs_g||0) ? ` &middot; ${parseFloat(e.carbs_g).toFixed(0)}g C` : ''}${parseFloat(e.fiber_g||0) ? ` &middot; ${parseFloat(e.fiber_g).toFixed(0)}g Fb` : ''}${parseInt(e.sodium_mg||0) ? ` &middot; ${parseInt(e.sodium_mg)}mg Na` : ''}${parseInt(e.potassium_mg||0) ? ` &middot; ${parseInt(e.potassium_mg)}mg K` : ''}</div>
             </div>
             <div class="food-cal">${(e.calories||0).toLocaleString()}</div>
             <button class="meal-badge" onclick="cycleMealTime('${e.id}','${e.meal_time}')" title="Change meal">&#9998;</button>
@@ -4846,6 +4856,13 @@ function render() {
             <span class="prog-val" style="color:${sugarClr}">${t.sugar.toFixed(0)}g / 36g</span>
           </div>
           <div class="prog-track"><div class="prog-fill" style="width:${pct(t.sugar,36)}%;background:${sugarClr}"></div></div>
+        </div>
+        <div class="prog">
+          <div class="prog-row">
+            <span class="prog-lbl">Saturated Fat</span>
+            <span class="prog-val" style="color:${satClr}">${t.sat.toFixed(0)}g / ${SAT_LIMIT}g</span>
+          </div>
+          <div class="prog-track"><div class="prog-fill" style="width:${pct(t.sat,SAT_LIMIT)}%;background:${satClr}"></div></div>
         </div>
         <div class="prog">
           <div class="prog-row">
@@ -5064,7 +5081,7 @@ function render() {
         ${foodHTML}
         <div class="food-total">
           <span>Total</span>
-          <span>${t.cal.toLocaleString()} cal &nbsp;&middot;&nbsp; ${t.prot.toFixed(0)}g P &nbsp;&middot;&nbsp; ${t.sugar.toFixed(0)}g S${t.fat > 0 ? ` &nbsp;&middot;&nbsp; ${t.fat.toFixed(0)}g F` : ''}${t.carbs > 0 ? ` &nbsp;&middot;&nbsp; ${t.carbs.toFixed(0)}g C` : ''}${t.fiber > 0 ? ` &nbsp;&middot;&nbsp; ${t.fiber.toFixed(0)}g Fb` : ''}${t.sodium > 0 ? ` &nbsp;&middot;&nbsp; ${t.sodium.toLocaleString()}mg Na` : ''}${t.potassium > 0 ? ` &nbsp;&middot;&nbsp; ${t.potassium.toLocaleString()}mg K` : ''}</span>
+          <span>${t.cal.toLocaleString()} cal &nbsp;&middot;&nbsp; ${t.prot.toFixed(0)}g P &nbsp;&middot;&nbsp; ${t.sugar.toFixed(0)}g S${t.fat > 0 ? ` &nbsp;&middot;&nbsp; ${t.fat.toFixed(0)}g F (${t.sat.toFixed(0)} sat)` : ''}${t.carbs > 0 ? ` &nbsp;&middot;&nbsp; ${t.carbs.toFixed(0)}g C` : ''}${t.fiber > 0 ? ` &nbsp;&middot;&nbsp; ${t.fiber.toFixed(0)}g Fb` : ''}${t.sodium > 0 ? ` &nbsp;&middot;&nbsp; ${t.sodium.toLocaleString()}mg Na` : ''}${t.potassium > 0 ? ` &nbsp;&middot;&nbsp; ${t.potassium.toLocaleString()}mg K` : ''}</span>
         </div>` :
         `<div class="food-empty">${ntDayOffset === 0 ? 'No food logged yet — tap + Log Food to start' : 'Nothing logged this day.'}</div>`}
     </div>`;
@@ -5081,7 +5098,7 @@ function render() {
 
 // Nutrition actions
 const SUPP_FOOD = {
-  d3_k2_taken:    { food_name:'D3+K2 Gummy (1)',       calories:8,  protein_g:0, added_sugar_g:1, fat_g:0,   carbs_g:1.5, fiber_g:0, sodium_mg:3,  potassium_mg:0  },
+  d3_k2_taken:    { food_name:'D3+K2 Gummy (1)',       calories:8,  protein_g:0, added_sugar_g:1, fat_g:0,   carbs_g:1.5, fiber_g:0, sodium_mg:3,  potassium_mg:0, sat_fat_g:0 },
 };
 async function toggleSupp(field) {
   const v = !daily[field]; daily[field] = v; render();
@@ -5097,8 +5114,8 @@ async function toggleSupp(field) {
 // Each softgel button logs its own food entry (label: 2 softgels = 35 cal, 3 g fat, 1 g carb);
 // Salmon only marks the day (the salmon itself is already in the food log).
 const O3_FOOD = {
-  am: { food_name:'Fish Oil (2 softgels, AM)', meal_time:'Morning', calories:35, protein_g:0, added_sugar_g:0, fat_g:3, carbs_g:1, fiber_g:0, sodium_mg:0, potassium_mg:0 },
-  pm: { food_name:'Fish Oil (2 softgels, PM)', meal_time:'Evening', calories:35, protein_g:0, added_sugar_g:0, fat_g:3, carbs_g:1, fiber_g:0, sodium_mg:0, potassium_mg:0 },
+  am: { food_name:'Fish Oil (2 softgels, AM)', meal_time:'Morning', calories:35, protein_g:0, added_sugar_g:0, fat_g:3, carbs_g:1, fiber_g:0, sodium_mg:0, potassium_mg:0, sat_fat_g:0.7 },
+  pm: { food_name:'Fish Oil (2 softgels, PM)', meal_time:'Evening', calories:35, protein_g:0, added_sugar_g:0, fat_g:3, carbs_g:1, fiber_g:0, sodium_mg:0, potassium_mg:0, sat_fat_g:0.7 },
 };
 // rough EPA+DHA: 0.6 g per 2 softgels, ~1.2 g for a can of salmon
 function o3Grams(d) {
@@ -5292,7 +5309,7 @@ function openSheet() {
 }
 function closeSheet() {
   document.getElementById('foodOverlay').classList.remove('show');
-  ['f-name','f-cal','f-prot','f-sugar','f-fat','f-carbs','f-fiber','f-sodium','f-potassium'].forEach(id => {
+  ['f-name','f-cal','f-prot','f-sugar','f-fat','f-carbs','f-fiber','f-sodium','f-potassium','f-satfat'].forEach(id => {
     const el = document.getElementById(id);
     el.value = '';
     el.classList.remove('ai-filled');
@@ -5402,6 +5419,7 @@ async function analyze() {
     fill('f-fat', data.fat_g); fill('f-carbs', data.carbs_g);
     fill('f-fiber', data.fiber_g); fill('f-sodium', data.sodium_mg);
     fill('f-potassium', data.potassium_mg);
+    fill('f-satfat', data.saturated_fat_g);
     if (data.meal_time && MEALS.includes(data.meal_time)) {
       formMeal = data.meal_time;
       document.querySelectorAll('.m-btn').forEach(b => b.classList.toggle('on', b.textContent === data.meal_time));
@@ -5433,6 +5451,9 @@ async function saveFood() {
   const fiber     = parseFloat(document.getElementById('f-fiber').value)     || 0;
   const sodium    = (parseInt(document.getElementById('f-sodium').value) || 0) + SALT_MG[saltLevel];
   const potassium = parseInt(document.getElementById('f-potassium').value)   || 0;
+  // saturated fat (12/2/2026): left blank = a typical one third of the fat, so the day's number is never silently short
+  const satRaw = document.getElementById('f-satfat').value;
+  const satfat = satRaw === '' ? Math.round(fat * 0.33 * 10) / 10 : (parseFloat(satRaw) || 0);
   if (!name) { document.getElementById('f-name').focus(); return; }
   const mealTime = formMeal;
   document.getElementById('save-btn').disabled = true;
@@ -5440,7 +5461,7 @@ async function saveFood() {
   const rows = await sbPost('food_log', {
     log_date: ntDateStr(), meal_time: mealTime, food_name: name,
     calories: cal, protein_g: prot, added_sugar_g: sugar,
-    fat_g: fat, carbs_g: carbs, fiber_g: fiber, sodium_mg: sodium, potassium_mg: potassium,
+    fat_g: fat, carbs_g: carbs, fiber_g: fiber, sodium_mg: sodium, potassium_mg: potassium, sat_fat_g: satfat,
   });
   if (Array.isArray(rows) && rows[0]) { foods.push(rows[0]); }
   else { foods = await sbGet('food_log', {log_date:`eq.${ntDateStr()}`, order:'created_at'}); }
@@ -5465,16 +5486,17 @@ async function loadRecentMeals() {
   const el = document.getElementById('recent-scroll');
   if (!unique.length) { el.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 0">None yet</div>'; return; }
   el.innerHTML = unique.map(r => `
-    <button class="recent-chip" onclick="relogItem(${JSON.stringify(r.food_name).replace(/"/g,'&quot;')},${r.calories},${r.protein_g},${r.added_sugar_g},${r.fat_g||0},${r.carbs_g||0},${r.fiber_g||0},${r.sodium_mg||0},${r.potassium_mg||0})">
+    <button class="recent-chip" onclick="relogItem(${JSON.stringify(r.food_name).replace(/"/g,'&quot;')},${r.calories},${r.protein_g},${r.added_sugar_g},${r.fat_g||0},${r.carbs_g||0},${r.fiber_g||0},${r.sodium_mg||0},${r.potassium_mg||0},${r.sat_fat_g ?? 'null'})">
       <div class="rc-name">${r.food_name}</div>
       <div class="rc-mac">${r.calories} cal &middot; ${parseFloat(r.protein_g).toFixed(0)}g P &middot; ${parseFloat(r.added_sugar_g).toFixed(0)}g S</div>
     </button>`).join('');
 }
-function relogItem(name, cal, prot, sugar, fat, carbs, fiber, sodium, potassium) {
+function relogItem(name, cal, prot, sugar, fat, carbs, fiber, sodium, potassium, sat) {
   const fill = (id, v) => { const el = document.getElementById(id); el.value = v || ''; el.classList.add('ai-filled'); };
   fill('f-name', name); fill('f-cal', cal); fill('f-prot', prot); fill('f-sugar', sugar);
   fill('f-fat', fat); fill('f-carbs', carbs); fill('f-fiber', fiber); fill('f-sodium', sodium);
   fill('f-potassium', potassium);
+  const sf = document.getElementById('f-satfat'); sf.value = sat == null ? '' : sat; sf.classList.add('ai-filled');
   document.getElementById('ai-badge').style.display = 'inline';
 }
 
@@ -5709,6 +5731,7 @@ function scDays() {
       rec.cal = s.total_calories; rec.budget = scBudget(ds);
       rec.prot = parseFloat(s.total_protein_g) || 0; rec.sugar = parseFloat(s.total_added_sugar_g) || 0;
       rec.na = s.total_sodium_mg || 0; rec.naTarget = scNaTarget(ds); rec.fiber = parseFloat(s.total_fiber_g) || 0;
+      rec.sat = s.total_sat_fat_g == null ? null : parseFloat(s.total_sat_fat_g);   // null before 11/2/2026 (not tracked)
     }
     const fishFood = fl.filter(f => f.sc_fish != null ? f.sc_fish : SC.fish.test(f.food_name)).map(f => f.food_name);
     rec.fish = !!((r && r.omega3_fish) || fishFood.length);
@@ -5805,6 +5828,12 @@ function scAgg(days, span) {
   add({ k: 'sugar', g: 'Eating', icon: '&#127852;', label: 'Added sugar', disp: none ? '—' : sug.toFixed(0) + ' g', target: `limit 36 g a day &middot; ${overS} day${overS === 1 ? '' : 's'} over`,
     st: sugSt, chart: Math.round(sug), goal: 36,
     caution: overS > Math.ceil(nl / 6) ? `Over the 36 g limit on ${overS} of ${nl} days: sauces, dressings, drinks, snacks` : null });
+  // saturated fat (12/2/2026): only days that have it (tracked from 11/2/2026)
+  const sl = lg.filter(r => r.sat != null), satAvg = mean(sl, r => r.sat), overSat = sl.filter(r => r.sat > SAT_LIMIT).length;
+  add({ k: 'sat', g: 'Eating', icon: '&#129472;', label: 'Saturated fat', disp: !sl.length ? '—' : satAvg.toFixed(0) + ' g',
+    target: !sl.length ? 'tracked from 11/2' : `limit ${SAT_LIMIT} g a day &middot; ${overSat} day${overSat === 1 ? '' : 's'} over`,
+    st: !sl.length ? 'none' : lvl(satAvg, SAT_LIMIT, 22, false), chart: Math.round(satAvg), goal: SAT_LIMIT,
+    caution: sl.length && satAvg > SAT_LIMIT ? `Over the ${SAT_LIMIT} g limit on ${overSat} of ${sl.length} days: cheese, butter, sour cream, 2% milk, fatty beef` : null });
   // each day against its own allowance (2,300 + that day's sweat), same as the Nutrition tab
   const na = Math.round(mean(lg, r => r.na)), naT = Math.round(mean(lg, r => r.naTarget));
   const overNa = lg.filter(r => r.na > r.naTarget).length;
