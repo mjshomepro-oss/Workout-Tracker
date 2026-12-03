@@ -917,9 +917,9 @@ body {
   <div class="form-sheet">
     <div class="sheet-handle"></div>
     <div class="sheet-title" style="margin-bottom:4px">&#129367; Kale salad</div>
-    <div style="font-size:11px;color:var(--muted);line-height:1.45;margin-bottom:12px">Base: kale 2 handfuls (60 g), goat cheese 1.5 oz, olive oil 1 tsp, honey 1 tsp, lemon juice 1 tbsp, pinch of salt</div>
+    <div style="font-size:11px;color:var(--muted);line-height:1.45;margin-bottom:12px">Base: kale 2 handfuls (60 g), olive oil 1 tsp, honey 1 tsp, lemon juice 1 tbsp, pinch of salt</div>
     <div style="max-height:52vh;overflow-y:auto;padding-right:6px">
-      <div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Nuts: tap to pick an amount</div>
+      <div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin-bottom:6px">Toppings: tap to pick an amount</div>
       <div id="salad-nuts"></div>
       <div style="font-size:10px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:12px 0 6px">Fruit: tap to pick an amount</div>
       <div id="salad-fruits" style="display:flex;flex-direction:column;gap:6px"></div>
@@ -1245,8 +1245,17 @@ let pendingStaple = null;
 // Every number checked ingredient by ingredient against USDA (Michael: double check every staple).
 // Base: kale 60 g 29 cal/2.6P/5.3C/2.2Fb/0.6F/23Na/295K; goat cheese 1.5 oz 112/7.8P/9F/195Na/10K;
 // olive oil 1 tsp 40/4.5F; honey 1 tsp 21/5.7C (5.8 g added sugar)/4K; lemon juice 1 tbsp 3/1C/15K; salt pinch ~145 Na.
-// Base = 2 fruit & veg servings (2 cups raw kale). Walnuts and fruit are picked with amounts.
-const SALAD_BASE = { cal: 205, prot: 10.4, carbs: 12.0, fiber: 2.2, fat: 14.1, sugar: 5.8, sodium: 363, potassium: 324, prod: 2 };
+// Base = 2 fruit & veg servings (2 cups raw kale). Toppings and fruit are picked with amounts.
+// 12/2/2026: goat cheese left the base (LDL 156 on the 12/2 labs; 1.5 oz = ~6 g saturated fat) and became an optional
+// topping; chickpeas added in its place. Base without cheese = 205 - 112 cal etc.
+const SALAD_BASE = { cal: 93, prot: 2.6, carbs: 12.0, fiber: 2.2, fat: 5.1, sugar: 5.8, sodium: 168, potassium: 314, prod: 2 };
+// Chickpeas per 1 cup (160 g), USDA SR Legacy 173801 "canned, drained, rinsed in tap water"
+// (138 cal / 7.04 P / 22.9 C / 6.3 Fb / 2.47 F / 212 Na / 109 K per 100 g). 1/4 cup = 40 g = 55 cal.
+// Not counted as a fruit & veg serving (pulses sit with the fiber goal, not the produce count).
+const SALAD_CHICK = { cal: 221, prot: 11.3, carbs: 36.6, fiber: 10.1, fat: 4.0, sodium: 339, potassium: 174 };
+// Goat cheese per 1 oz (same Montchevre numbers the old base used: 1.5 oz = 112 cal / 7.8 P / 9 F / 195 Na / 10 K)
+const SALAD_GOAT = { cal: 75, prot: 5.2, carbs: 0, fiber: 0, fat: 6.0, sodium: 130, potassium: 7 };
+const GOAT_AMTS = [[0.5, '&frac12;'], [1, '1'], [1.5, '1&frac12;'], [2, '2']];   // oz
 // fruit per 1 cup (USDA SR Legacy); 1/2 cup = 1 fruit serving
 const ORANGE_AMTS = [[0.25, '&frac14;'], [0.5, '&frac12;'], [0.75, '&frac34;'], [1, '1'], [1.5, '1&frac12;'], [2, '2']];   // navel oranges
 const SALAD_FRUITS = [
@@ -1277,12 +1286,17 @@ const CUP_AMTS = [[0.125, '&#8539;'], [0.25, '&frac14;'], [1 / 3, '&#8531;'], [0
 const CUP_TXT = { 0.125: '1/8', 0.25: '1/4', 0.5: '1/2', 0.75: '3/4', 1: '1' };
 const cupTxt = c => CUP_TXT[c] || (Math.abs(c - 1 / 3) < 0.01 ? '1/3' : Math.abs(c - 2 / 3) < 0.01 ? '2/3' : String(c));
 const cupHtml = c => (CUP_AMTS.find(a => Math.abs(a[0] - c) < 0.01) || [c, cupTxt(c)])[1];
-const NUT_AMTS = [[0.5, '&frac12;'], [1, '1'], [1.5, '1&frac12;'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [8, '8']];   // tbsp; 2 = 1/8 cup, 4 = 1/4 cup, 8 = 1/2 cuplet saladSel = { fruit: { bb: 1 }, walnut: 1 };   // cups per fruit; tbsp walnuts
+const NUT_AMTS = [[0.5, '&frac12;'], [1, '1'], [1.5, '1&frac12;'], [2, '2'], [3, '3'], [4, '4'], [5, '5'], [6, '6'], [8, '8']];   // tbsp; 2 = 1/8 cup, 4 = 1/4 cup, 8 = 1/2 cup
+let saladSel = { fruit: { bb: 1 }, walnut: 1, chick: 0.25, goat: 0 };   // cups per fruit; tbsp walnuts; cups chickpeas; oz goat cheese
 let saladPicking = null;                            // fruit key or 'walnut' while the amount picker is open
 function openSalad() {
   try {
     const last = JSON.parse(localStorage.getItem('saladSel') || 'null');
-    if (last && typeof last === 'object' && last.fruit) saladSel = last;
+    if (last && typeof last === 'object' && last.fruit) {
+      saladSel = last;
+      // a build saved before 12/2/2026 had 1.5 oz goat cheese inside the base: keep it until he changes it
+      if (!('goat' in saladSel)) { saladSel.goat = 1.5; saladSel.chick = 0; }
+    }
   } catch (_) {}
   for (const k of Object.keys(saladSel.fruit)) if (!SALAD_FRUITS.some(f => f.k === k)) delete saladSel.fruit[k];   // a fruit no longer on the list
   saladPicking = null;
@@ -1295,7 +1309,7 @@ function pickSalad(k) {
   const p = document.getElementById('salad-picker'); if (p) p.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 function setSaladAmt(k, v) {
-  if (k === 'walnut') saladSel.walnut = v;
+  if (k === 'walnut' || k === 'chick' || k === 'goat') saladSel[k] = v;
   else if (v) saladSel.fruit[k] = v; else delete saladSel.fruit[k];
   saladPicking = null;
   renderSalad();
@@ -1308,6 +1322,8 @@ function saladTotal() {
     add(fruitVals(f), cups); t.prod += cups * (f.prodPer || 2);
   }
   if (saladSel.walnut) add(SALAD_WALNUT, saladSel.walnut);
+  if (saladSel.chick) add(SALAD_CHICK, saladSel.chick);
+  if (saladSel.goat) add(SALAD_GOAT, saladSel.goat);
   ['prot', 'carbs', 'fiber', 'fat'].forEach(f => { t[f] = Math.round(t[f] * 10) / 10; });
   t.cal = Math.round(t.cal); t.sodium = Math.round(t.sodium); t.potassium = Math.round(t.potassium);
   t.prod = Math.round(t.prod * 4) / 4;
@@ -1343,7 +1359,21 @@ function renderSalad() {
         <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Walnuts: how much? (tablespoons; 2 = &#8539; cup, 4 = &frac14; cup, 8 = &frac12; cup)</div>
         <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px">${amtBtn('walnut', 0, 'none', !w)}${NUT_AMTS.map(([v, l]) => amtBtn('walnut', v, l, Math.abs(w - v) < 0.01)).join('')}</div>
       </div>` : '';
-  document.getElementById('salad-nuts').innerHTML = row('walnut', 'Walnuts', w ? `${(NUT_AMTS.find(a => a[0] === w) || [w, w])[1]} tbsp &middot; +${Math.round(SALAD_WALNUT.cal * w)} cal` : '', `${SALAD_WALNUT.cal} cal / tbsp`, wPicker);
+  const c = saladSel.chick || 0, g = saladSel.goat || 0;
+  const cPicker = saladPicking === 'chick' ? `
+      <div id="salad-picker" style="padding:8px 2px 4px">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Chickpeas (canned, rinsed): how much? (cups)</div>
+        <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px">${amtBtn('chick', 0, 'none', !c)}${CUP_AMTS.map(([v, l]) => amtBtn('chick', v, l, Math.abs(c - v) < 0.01)).join('')}</div>
+      </div>` : '';
+  const gPicker = saladPicking === 'goat' ? `
+      <div id="salad-picker" style="padding:8px 2px 4px">
+        <div style="font-size:11px;color:var(--muted);margin-bottom:6px">Goat cheese: how much? (ounces; about 4 g saturated fat per oz)</div>
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:5px">${amtBtn('goat', 0, 'none', !g)}${GOAT_AMTS.map(([v, l]) => amtBtn('goat', v, l, Math.abs(g - v) < 0.01)).join('')}</div>
+      </div>` : '';
+  document.getElementById('salad-nuts').innerHTML = `<div style="display:flex;flex-direction:column;gap:6px">` +
+    row('walnut', 'Walnuts', w ? `${(NUT_AMTS.find(a => a[0] === w) || [w, w])[1]} tbsp &middot; +${Math.round(SALAD_WALNUT.cal * w)} cal` : '', `${SALAD_WALNUT.cal} cal / tbsp`, wPicker) +
+    row('chick', 'Chickpeas', c ? `${cupHtml(c)} cup &middot; +${Math.round(SALAD_CHICK.cal * c)} cal` : '', `${Math.round(SALAD_CHICK.cal / 4)} cal / &frac14; cup`, cPicker) +
+    row('goat', 'Goat cheese', g ? `${(GOAT_AMTS.find(a => a[0] === g) || [g, g])[1]} oz &middot; +${Math.round(SALAD_GOAT.cal * g)} cal` : '', `${SALAD_GOAT.cal} cal / oz`, gPicker) + `</div>`;
   const t = saladTotal();
   document.getElementById('salad-total').innerHTML =
     `<b style="font-size:14px">${t.cal} cal</b> &middot; ${t.prot} g protein &middot; ${t.fiber} g fiber &middot; ${t.fat} g fat<br>
@@ -1358,7 +1388,8 @@ async function logSalad() {
     ? `${({ 1.5: '1 1/2' })[saladSel.fruit[f.k]] || cupTxt(saladSel.fruit[f.k])} ${f.sizes ? fruitVals(f).label.toLowerCase() + ' ' : ''}${f.name.toLowerCase()}`
     : `${f.name.toLowerCase()} ${cupTxt(saladSel.fruit[f.k])} cup`);
   if (saladSel.walnut) parts.push(`walnuts ${saladSel.walnut} tbsp`);
-  const name = 'Kale Salad (goat cheese, honey, lemon)' + (parts.length ? ' + ' + parts.join(', ') : '');
+  if (saladSel.chick) parts.push(`chickpeas ${cupTxt(saladSel.chick)} cup`);
+  const name = `Kale Salad (${saladSel.goat ? `goat cheese ${saladSel.goat} oz, ` : ''}honey, lemon)` + (parts.length ? ' + ' + parts.join(', ') : '');
   const h = new Date().getHours();
   const meal = h < 11 ? 'Morning' : h < 15 ? 'Lunch' : h < 18 ? 'Afternoon' : 'Evening';
   // exact fruit & veg servings go in with it, so the Scorecard doesn't have to guess
@@ -4619,7 +4650,7 @@ function drawNaStaircase(sodium, laborBonus) {
 // Fruit & veg and meat use Claude's checked numbers when an entry has them, else the name estimate.
 const FILL_IDEAS = [
   // name, what it adds; produce = servings; fish = fatty fish; gentle = easy on his gut
-  { n: 'Kale salad + 1 cup blueberries', cal: 338, prot: 12.6, fiber: 6.3, prod: 4, k: 471, na: 364, sugar: 5.8 },
+  { n: 'Kale salad + chickpeas + 1 cup blueberries', cal: 281, prot: 7.6, fiber: 8.8, prod: 4, k: 505, na: 254, sugar: 5.8 },
   { n: 'Can of Wild Planet salmon', cal: 180, prot: 36, fiber: 0, prod: 0, k: 658, na: 170, sugar: 0, fish: true },
   { n: 'WO shake (2% milk)', cal: 330, prot: 38, fiber: 0, prod: 0, k: 500, na: 230, sugar: 2 },
   { n: 'Quest bar', cal: 190, prot: 21, fiber: 14, prod: 0, k: 100, na: 270, sugar: 1, quest: true },

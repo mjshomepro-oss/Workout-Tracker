@@ -1,4 +1,4 @@
-﻿const CACHE = 'wt-v115';
+﻿const CACHE = 'wt-v116';
 
 self.addEventListener('install', e => {
   e.waitUntil(
