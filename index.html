@@ -908,6 +908,7 @@ body {
       <button class="tbtn primary" onclick="applyStapleFraction(0.5)">Half</button>
       <button class="tbtn primary" onclick="applyStapleFraction(0.25)">Quarter</button>
     </div>
+    <button class="overlay-close" id="staple-remove" style="display:none;color:var(--red)" onclick="removeStaple()">Remove from staples</button>
     <button class="overlay-close" onclick="document.getElementById('stapleOverlay').classList.remove('show')">Cancel</button>
   </div>
 </div>
@@ -1210,6 +1211,9 @@ body {
       </div>
     </div>
 
+    <label style="display:flex;align-items:center;gap:8px;font-size:13px;color:var(--muted);margin:0 0 12px;cursor:pointer">
+      <input type="checkbox" id="f-staple" style="width:18px;height:18px;accent-color:var(--accent)"> Also add this to my staples
+    </label>
     <button class="save-btn" id="save-btn" onclick="saveFood()">Save Entry</button>
     <button class="cancel-btn" onclick="closeSheet()">Cancel</button>
   </div>
@@ -1258,6 +1262,72 @@ const STAPLES = [
 const STAPLE_NAMES = new Set([...STAPLES.map(s => s.name), 'WO Shake (milk)', 'WO Shake (water)']);   // the old fixed shake buttons stay out of Recents: the shake builder replaced them 12/3/2026
 
 let pendingStaple = null;
+
+// ── Staples added from the phone (12/3/2026) ─────────────
+// Michael: "a button that I could automatically add a food or a beverage into the staples, right from the app".
+// They live in Supabase (food_staples) so every device shows them. checked_at is set once Claude has verified the
+// numbers (his rule: every staple gets double-checked); until then the chip says "unchecked".
+let customStaples = (() => { try { const a = JSON.parse(localStorage.getItem('customStaples') || '[]'); return Array.isArray(a) ? a : []; } catch (_) { return []; } })();
+function saveCustomStaples() { try { localStorage.setItem('customStaples', JSON.stringify(customStaples)); } catch (_) {} }
+async function loadCustomStaples() {
+  try {
+    const rows = await sbGet('food_staples', {order: 'created_at'});
+    if (!Array.isArray(rows)) return;
+    customStaples = rows; saveCustomStaples();
+    if (document.getElementById('staples-scroll')) renderStaples();
+  } catch (_) {}
+}
+setTimeout(loadCustomStaples, 0);   // after the whole script has run (the Supabase helpers are defined further down)
+const stapleFromRow = r => ({
+  id: r.id, custom: true, checked: !!r.checked_at, name: r.name, cal: r.calories || 0, prot: +r.protein_g || 0, sugar: +r.added_sugar_g || 0,
+  fat: +r.fat_g || 0, carbs: +r.carbs_g || 0, fiber: +r.fiber_g || 0, sodium: r.sodium_mg || 0, potassium: r.potassium_mg || 0,
+  sat: r.sat_fat_g == null ? Math.round((+r.fat_g || 0) * 0.33 * 10) / 10 : +r.sat_fat_g,
+});
+const allStaples = () => STAPLES.concat(customStaples.map(stapleFromRow));
+const isStapleName = n => STAPLE_NAMES.has(n) || customStaples.some(r => r.name === n);
+// no star on what already has its own button: staples, supplements, and the salad / shake builders
+const noStapleStar = n => isStapleName(n) || /^(D3\+K2 Gummy|Fish Oil \(|Kale Salad \(|WO Shake \()/.test(n);
+function miniToast(msg) {
+  let t = document.getElementById('mini-toast');
+  if (!t) {
+    t = document.createElement('div'); t.id = 'mini-toast';
+    t.style.cssText = 'position:fixed;left:50%;bottom:calc(var(--nav-h) + 78px);transform:translateX(-50%);background:var(--surface2);color:var(--text);border:1px solid var(--border);padding:9px 14px;border-radius:10px;font-size:13px;z-index:900;box-shadow:0 4px 16px rgba(0,0,0,.4);max-width:86vw;text-align:center';
+    document.body.appendChild(t);
+  }
+  t.textContent = msg; t.style.display = 'block';
+  clearTimeout(t._h); t._h = setTimeout(() => { t.style.display = 'none'; }, 2800);
+}
+// f = a food_log row (or the same fields from the form)
+async function addStaple(f) {
+  if (!f || !f.food_name) return;
+  if (isStapleName(f.food_name)) { miniToast('Already in your staples'); return; }
+  let rows = null;
+  try {
+    rows = await sbPost('food_staples', {
+      name: f.food_name, calories: parseInt(f.calories) || 0, protein_g: +f.protein_g || 0, added_sugar_g: +f.added_sugar_g || 0,
+      fat_g: +f.fat_g || 0, sat_fat_g: f.sat_fat_g == null ? null : +f.sat_fat_g, carbs_g: +f.carbs_g || 0, fiber_g: +f.fiber_g || 0,
+      sodium_mg: parseInt(f.sodium_mg) || 0, potassium_mg: parseInt(f.potassium_mg) || 0,
+    });
+  } catch (_) {}
+  if (Array.isArray(rows) && rows[0]) {
+    customStaples.push(rows[0]); saveCustomStaples();
+    miniToast('Added to your staples');
+    if (document.getElementById('staples-scroll')) renderStaples();
+    render();
+  } else miniToast('Could not save the staple. Try again.');
+}
+function stapleFromFood(id) { addStaple(foods.find(f => f.id === id)); }
+async function removeStaple() {
+  const s = pendingStaple, btn = document.getElementById('staple-remove');
+  if (!s || !s.custom) return;
+  if (btn.dataset.armed !== '1') { btn.dataset.armed = '1'; btn.textContent = 'Tap again to remove it'; return; }   // two taps, so a slip does not remove it
+  document.getElementById('stapleOverlay').classList.remove('show');
+  pendingStaple = null;
+  customStaples = customStaples.filter(r => r.id !== s.id); saveCustomStaples();
+  renderStaples(); render();
+  try { await sbDelete('food_staples', {id: s.id}); } catch (_) {}
+  miniToast('Removed from your staples');
+}
 
 // ── Kale salad builder (11/18/2026) ──────────────────────
 // Every number checked ingredient by ingredient against USDA (Michael: double check every staple).
@@ -1595,15 +1665,18 @@ function renderStaples() {
     <button class="recent-chip staple-chip" onclick="openShake()">
       <div class="rc-name">&#129380; WO shake</div>
       <div class="rc-mac">milk + oats &middot; build it</div>
-    </button>` + STAPLES.map((s, i) =>
+    </button>` + allStaples().map((s, i) =>
     `<button class="recent-chip staple-chip" onclick="pickStapleFraction(${i})">
       <div class="rc-name">${s.name}</div>
-      <div class="rc-mac">${s.cal} cal &middot; ${s.prot}g P</div>
+      <div class="rc-mac">${s.cal} cal &middot; ${Math.round(s.prot)}g P${s.custom && !s.checked ? ' &middot; <span style="color:var(--yellow)">unchecked</span>' : ''}</div>
     </button>`).join('');
 }
 function pickStapleFraction(i) {
-  pendingStaple = STAPLES[i];
+  pendingStaple = allStaples()[i];
+  if (!pendingStaple) return;
   document.getElementById('staple-picker-name').textContent = pendingStaple.name;
+  const rm = document.getElementById('staple-remove');
+  rm.style.display = pendingStaple.custom ? '' : 'none'; rm.dataset.armed = ''; rm.textContent = 'Remove from staples';
   document.getElementById('stapleOverlay').classList.add('show');
 }
 async function applyStapleFraction(frac) {
@@ -4905,6 +4978,7 @@ function render() {
               <div class="food-mac">${parseFloat(e.protein_g||0).toFixed(0)}g P &middot; ${parseFloat(e.added_sugar_g||0).toFixed(0)}g S${parseFloat(e.fat_g||0) ? ` &middot; ${parseFloat(e.fat_g).toFixed(0)}g F${parseFloat(e.sat_fat_g||0) >= 0.5 ? ` (${parseFloat(e.sat_fat_g).toFixed(0)} sat)` : ''}` : ''}${parseFloat(e.carbs_g||0) ? ` &middot; ${parseFloat(e.carbs_g).toFixed(0)}g C` : ''}${parseFloat(e.fiber_g||0) ? ` &middot; ${parseFloat(e.fiber_g).toFixed(0)}g Fb` : ''}${parseInt(e.sodium_mg||0) ? ` &middot; ${parseInt(e.sodium_mg)}mg Na` : ''}${parseInt(e.potassium_mg||0) ? ` &middot; ${parseInt(e.potassium_mg)}mg K` : ''}</div>
             </div>
             <div class="food-cal">${(e.calories||0).toLocaleString()}</div>
+            ${noStapleStar(e.food_name) ? '' : `<button class="meal-badge" onclick="stapleFromFood('${e.id}')" title="Add to my staples">&#9734;</button>`}
             <button class="meal-badge" onclick="cycleMealTime('${e.id}','${e.meal_time}')" title="Change meal">&#9998;</button>
             <button class="food-del" onclick="delFood('${e.id}')">&#215;</button>
           </div>`).join('')}
@@ -5395,6 +5469,7 @@ function closeSheet() {
     el.value = '';
     el.classList.remove('ai-filled');
   });
+  document.getElementById('f-staple').checked = false;
   document.getElementById('ai-badge').style.display = 'none';
   document.getElementById('analyzing').classList.remove('show');
   document.getElementById('cam-input').value = '';
@@ -5537,6 +5612,7 @@ async function saveFood() {
   const satfat = satRaw === '' ? Math.round(fat * 0.33 * 10) / 10 : (parseFloat(satRaw) || 0);
   if (!name) { document.getElementById('f-name').focus(); return; }
   const mealTime = formMeal;
+  const mkStaple = document.getElementById('f-staple').checked;
   document.getElementById('save-btn').disabled = true;
   closeSheet();
   const rows = await sbPost('food_log', {
@@ -5548,6 +5624,7 @@ async function saveFood() {
   else { foods = await sbGet('food_log', {log_date:`eq.${ntDateStr()}`, order:'created_at'}); }
   if (/salmon/i.test(name) && daily) { daily.omega3_fish = true; daily.omega3_taken = true; daily.omega3_source = 'fish'; }
   render();
+  if (mkStaple) addStaple({ food_name: name, calories: cal, protein_g: prot, added_sugar_g: sugar, fat_g: fat, sat_fat_g: satfat, carbs_g: carbs, fiber_g: fiber, sodium_mg: sodium, potassium_mg: potassium });
 }
 
 // Recent meals
@@ -5560,7 +5637,7 @@ async function loadRecentMeals() {
   });
   const seen = new Set();
   const unique = rows.filter(r => {
-    if (STAPLE_NAMES.has(r.food_name)) return false;
+    if (isStapleName(r.food_name)) return false;
     if (seen.has(r.food_name)) return false;
     seen.add(r.food_name); return true;
   }).slice(0, 20);
