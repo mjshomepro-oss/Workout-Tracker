@@ -3472,6 +3472,9 @@ document.getElementById('liftHistoryOverlay').addEventListener('click', e => {
     document.getElementById('liftHistoryOverlay').classList.remove('show');
 });
 
+// The one finished set whose form box can still change while locked (see below).
+let _openGradeSet = null;
+
 // Event listeners
 function attachWOListeners(data) {
   // Routine exercise inputs
@@ -3492,13 +3495,19 @@ function attachWOListeners(data) {
   // Not done -> tap 1: done + decent (yellow ~), locks the row, starts the rest timer
   // -> tap 2: good (green check) -> tap 3: poor (red X) -> tap 4: back to decent.
   // With the padlock open, the tap after poor clears the set (not done) instead.
+  // Lock (Michael 12/7/2026): only the set you just checked can still change its
+  // grade; once you check another set (or reopen the app) it locks like the numbers.
+  // Padlock open = every set can change.
   document.querySelectorAll('.set-grade-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const si = +btn.dataset.si;
       const isEx = btn.dataset.ex !== undefined;
       const set = isEx ? data.exercises[+btn.dataset.ex].sets[si]
                        : data.extras[+btn.dataset.extra].sets_data[si];
+      const key = `${dowToDateStr(currentDay)}|${isEx ? 'ex' : 'x'}${isEx ? btn.dataset.ex : btn.dataset.extra}|${si}`;
+      if (set.done && !woUnlocked && key !== _openGradeSet) { flashLock(); return; }
       if (!set.done) {
+        _openGradeSet = key;
         const sel = isEx ? `[data-ex="${btn.dataset.ex}"]` : `[data-extra="${btn.dataset.extra}"]`;
         const wEl = document.querySelector(`.set-input${sel}[data-si="${si}"][data-f="w"]`);
         const rEl = document.querySelector(`.set-input${sel}[data-si="${si}"][data-f="r"]`);
