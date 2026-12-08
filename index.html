@@ -189,6 +189,8 @@ body {
 .set-last.g-poor, .hist-set-val.g-poor { color: var(--red); font-weight: 700; }
 .set-row.g-good .set-input { color: var(--accent); }
 .set-row.g-poor .set-input { color: var(--red); }
+.set-last.g-ok, .hist-set-val.g-ok { color: #facc15; font-weight: 700; }
+.set-row.g-ok .set-input { color: #facc15; }
 .set-grade-btn {
   width: 36px; height: 36px; border-radius: 9px; justify-self: center;
   border: 2px solid var(--border); background: transparent; color: transparent;
@@ -3073,7 +3075,8 @@ function lastLabel(lt) {
   const d = new Date(lt.date + 'T12:00:00');
   return `Last time: ${d.toLocaleDateString('en-US', {weekday:'short', month:'numeric', day:'numeric'})}`;
 }
-function gradeClass(g) { return g === 'good' ? ' g-good' : g === 'poor' ? ' g-poor' : ''; }
+// Color of a set's numbers: good = green, poor = red, done with no grade = decent = yellow.
+function gradeClass(s) { return !s ? '' : s.g === 'good' ? ' g-good' : s.g === 'poor' ? ' g-poor' : s.done ? ' g-ok' : ''; }
 // One set row: SET | LAST | WT | REPS | FORM | done. attr = 'data-ex="0"' or 'data-extra="0"'.
 function setRowHTML(set, si, attr, lt) {
   const lock = set.done && !woUnlocked ? 'disabled' : '';
@@ -3081,9 +3084,9 @@ function setRowHTML(set, si, attr, lt) {
   const prevTxt = prev && (prev.w || prev.r) ? `${prev.w || 'BW'}&times;${prev.r || '—'}` : '&mdash;';
   const g = set.g || '';
   const box = !set.done ? '' : g === 'good' ? ' g-good' : g === 'poor' ? ' g-poor' : ' g-ok';
-  return `<div class="set-row${set.done ? ' done-row' : ''}${gradeClass(g)}">
+  return `<div class="set-row${set.done ? ' done-row' : ''}${gradeClass(set)}">
     <span class="set-num">${si+1}</span>
-    <span class="set-last${gradeClass(prev && prev.g)}">${prevTxt}</span>
+    <span class="set-last${gradeClass(prev)}">${prevTxt}</span>
     <input class="set-input" type="number" inputmode="decimal" placeholder="—"
       value="${set.w}" ${attr} data-si="${si}" data-f="w" ${lock}>
     <input class="set-input" type="number" inputmode="numeric" placeholder="—"
@@ -3456,7 +3459,7 @@ function openLiftHistory(exName, ei, dow) {
       const setsHtml = e.sets.map((s, si) =>
         `<div class="hist-set-row">
           <span class="hist-set-num">Set ${si+1}</span>
-          <span class="hist-set-val${gradeClass(s.g)}">${s.w ? s.w + ' ' + unitPref : '—'} &times; ${s.r || '—'} reps</span>
+          <span class="hist-set-val${gradeClass(s)}">${s.w ? s.w + ' ' + unitPref : '—'} &times; ${s.r || '—'} reps</span>
         </div>`
       ).join('');
       return `<div class="hist-entry"><div class="hist-entry-date">${dateStr}</div>${setsHtml}</div>`;
@@ -6721,6 +6724,12 @@ if (_savedTab && _savedTab !== 'workout') {
     const _savedHist = localStorage.getItem('histSubTab');
     if (_savedHist && _savedHist !== 'daily') switchHistTab(_savedHist);
   }
+} else {
+  // Opening straight to Workout: show the padlock and keep the screen on
+  // (switchMainTab does both, but it isn't called for the default tab).
+  document.getElementById('woLockBtn').classList.add('visible');
+  updateLockBtn();
+  updateWakeLock();
 }
 
 if ('serviceWorker' in navigator) {
