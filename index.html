@@ -171,17 +171,32 @@ body {
 /* ── Set Table ───────────────────────────────────────── */
 .sets-table { border-top: 1px solid var(--border); }
 .set-header {
-  display: grid; grid-template-columns: 34px 1fr 1fr 44px;
+  display: grid; grid-template-columns: 20px 50px 1fr 1fr 32px 36px; gap: 6px;
   padding: 5px 14px; font-size: 10px; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.06em; background: rgba(0,0,0,0.2);
 }
-.set-header span:nth-child(2), .set-header span:nth-child(3) { text-align: center; }
+.set-header span:nth-child(n+2) { text-align: center; }
 .set-row {
-  display: grid; grid-template-columns: 34px 1fr 1fr 44px;
+  display: grid; grid-template-columns: 20px 50px 1fr 1fr 32px 36px;
   padding: 7px 14px; align-items: center;
   border-top: 1px solid var(--border); gap: 6px; transition: opacity 0.2s;
 }
 .set-row.done-row { opacity: 0.5; }
+.set-row.done-row.g-good, .set-row.done-row.g-poor { opacity: 0.85; }
+/* Form grade per set (Michael 12/7/2026): blank = decent, green = good, red = poor */
+.set-last { font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.set-last.g-good, .hist-set-val.g-good { color: var(--accent); font-weight: 700; }
+.set-last.g-poor, .hist-set-val.g-poor { color: var(--red); font-weight: 700; }
+.set-row.g-good .set-input { color: var(--accent); }
+.set-row.g-poor .set-input { color: var(--red); }
+.set-grade-btn {
+  width: 28px; height: 28px; border-radius: 7px; justify-self: center;
+  border: 2px solid var(--border); background: transparent; color: transparent;
+  font-size: 15px; font-weight: 900; cursor: pointer; padding: 0;
+  display: flex; align-items: center; justify-content: center; user-select: none;
+}
+.set-grade-btn.g-good { background: var(--accent); border-color: var(--accent); color: #000; }
+.set-grade-btn.g-poor { background: var(--red); border-color: var(--red); color: #000; }
 .set-num { font-size: 13px; color: var(--muted); font-weight: 700; }
 .set-input {
   background: var(--surface2); border: 1px solid transparent;
@@ -2959,6 +2974,15 @@ async function ensureWOWeek(offset) {
     }
   } catch {}
 }
+// Pull the 4 weeks before the shown week once, so the "Last" column has data
+// even if this phone never stored them. Re-renders when they arrive.
+let _lookbackFor = null;
+function ensureWOLookback() {
+  if (_lookbackFor === weekOffset) return;
+  _lookbackFor = weekOffset;
+  Promise.all([1, 2, 3, 4].map(n => ensureWOWeek(weekOffset - n)))
+    .then(() => renderWOContent()).catch(() => {});
+}
 async function migrateWOToSupabase() {
   if (localStorage.getItem('wt_migrated_v2')) return;
   const upserts = [];
@@ -2988,20 +3012,64 @@ function isDayDone(dow, offset) {
   if (d.items) return d.items.every(it => it.checked);
   return false;
 }
-function lastWeekBest(dow, exIdx) {
-  const raw = localStorage.getItem(storageKey(dow, weekOffset - 1));
-  if (!raw) return null;
-  try {
-    const d = alignExercises(JSON.parse(raw), dow);
-    const sets = d.exercises?.[exIdx]?.sets;
-    if (!sets) return null;
-    const done = sets.filter(s => s.done && s.w);
-    if (!done.length) return null;
-    const max = Math.max(...done.map(s => parseFloat(s.w)));
-    if (!max) return null;
-    return `Last week: ${max} ${unitPref}`;
-  } catch { return null; }
+// "Last" column (Michael 12/7/2026): the most recent EARLIER session of each lift,
+// matched by name on any training day (so a skipped week still shows the last time).
+// Index is rebuilt once per render: { name: {date, sets} }.
+let _lastIdx = null;
+function buildLastIdx(curDate) {
+  const map = {};
+  const take = (name, sets, date) => {
+    if (!name || !Array.isArray(sets) || !sets.some(s => s && (s.w || s.r))) return;
+    if (!map[name] || map[name].date < date) map[name] = { date, sets };
+  };
+  for (let k = 0; k < localStorage.length; k++) {
+    const key = localStorage.key(k);
+    const m = key && key.match(/^wt_(\d{4}-\d{2}-\d{2})_(\d)$/);
+    if (!m) continue;
+    const kdow = +m[2];
+    const day = new Date(m[1] + 'T12:00:00'); day.setDate(day.getDate() + kdow);
+    const date = `${day.getFullYear()}-${String(day.getMonth()+1).padStart(2,'0')}-${String(day.getDate()).padStart(2,'0')}`;
+    if (date >= curDate) continue;
+    try {
+      let d = JSON.parse(localStorage.getItem(key));
+      if (!d || !Array.isArray(d.exercises)) continue;
+      d = alignExercises(d, kdow);
+      d.exercises.forEach(e => { if (e && !e.note) take(e.name, e.sets, date); });
+      (d.extras || []).forEach(x => { if (x) take(x.name, x.sets_data, date); });
+    } catch {}
+  }
+  return map;
 }
+function lastTime(name) {
+  if (!_lastIdx) _lastIdx = buildLastIdx(dowToDateStr(currentDay));
+  return _lastIdx[name] || null;
+}
+function lastLabel(lt) {
+  if (!lt) return '';
+  const d = new Date(lt.date + 'T12:00:00');
+  return `Last time: ${d.toLocaleDateString('en-US', {weekday:'short', month:'numeric', day:'numeric'})}`;
+}
+function gradeClass(g) { return g === 'good' ? ' g-good' : g === 'poor' ? ' g-poor' : ''; }
+// One set row: SET | LAST | WT | REPS | FORM | done. attr = 'data-ex="0"' or 'data-extra="0"'.
+function setRowHTML(set, si, attr, lt) {
+  const lock = set.done && !woUnlocked ? 'disabled' : '';
+  const prev = lt && lt.sets[si];
+  const prevTxt = prev && (prev.w || prev.r) ? `${prev.w || 'BW'}&times;${prev.r || '—'}` : '&mdash;';
+  const g = set.g || '';
+  return `<div class="set-row${set.done ? ' done-row' : ''}${gradeClass(g)}">
+    <span class="set-num">${si+1}</span>
+    <span class="set-last${gradeClass(prev && prev.g)}">${prevTxt}</span>
+    <input class="set-input" type="number" inputmode="decimal" placeholder="—"
+      value="${set.w}" ${attr} data-si="${si}" data-f="w" ${lock}>
+    <input class="set-input" type="number" inputmode="numeric" placeholder="—"
+      value="${set.r}" ${attr} data-si="${si}" data-f="r" ${lock}>
+    <button class="set-grade-btn${gradeClass(g)}" ${attr} data-si="${si}" title="Form: tap once = good, twice = poor">${g === 'good' ? '&#10003;' : g === 'poor' ? '&#10005;' : ''}</button>
+    <button class="set-done-btn${set.done ? ' active' : ''}" ${attr} data-si="${si}">
+      ${set.done ? '&#10003;' : '&#9675;'}
+    </button>
+  </div>`;
+}
+const SET_HEADER = () => `<div class="set-header"><span>SET</span><span>LAST</span><span>WT (${unitPref})</span><span>REPS</span><span>FORM</span><span></span></div>`;
 
 // Week label
 function renderWeekLabel() {
@@ -3076,7 +3144,8 @@ function renderItemHTML(r, ei, data) {
       </div>`;
     }
     const allDone = exData.sets.every(s => s.done);
-    const best = lastWeekBest(currentDay, ei);
+    const lt = lastTime(ex.name);
+    const best = lastLabel(lt);
     let card = `<div class="exercise-card${allDone ? ' completed' : ''}">`;
     card += `<div class="exercise-header">
       <div class="exercise-header-left">
@@ -3095,20 +3164,8 @@ function renderItemHTML(r, ei, data) {
     </div>`;
     if (best) card += `<div class="last-best">${best}</div>`;
     card += `<div class="sets-table">`;
-    card += `<div class="set-header"><span>SET</span><span>WT (${unitPref})</span><span>REPS</span><span></span></div>`;
-    exData.sets.forEach((set, si) => {
-      const lock = set.done && !woUnlocked ? 'disabled' : '';
-      card += `<div class="set-row${set.done ? ' done-row' : ''}">
-        <span class="set-num">${si+1}</span>
-        <input class="set-input" type="number" inputmode="decimal" placeholder="—"
-          value="${set.w}" data-ex="${ei}" data-si="${si}" data-f="w" ${lock}>
-        <input class="set-input" type="number" inputmode="numeric" placeholder="—"
-          value="${set.r}" data-ex="${ei}" data-si="${si}" data-f="r" ${lock}>
-        <button class="set-done-btn${set.done ? ' active' : ''}" data-ex="${ei}" data-si="${si}">
-          ${set.done ? '&#10003;' : '&#9675;'}
-        </button>
-      </div>`;
-    });
+    card += SET_HEADER();
+    exData.sets.forEach((set, si) => { card += setRowHTML(set, si, `data-ex="${ei}"`, lt); });
     card += `</div>`;  // close sets-table
     const curSets = exData.sets.length;
     card += `<div class="set-ctrl">
@@ -3151,6 +3208,8 @@ function itemDone(r, ei, data) {
 // Main workout render
 function renderWOContent() {
   const scrollY = window.scrollY;
+  _lastIdx = null; // "Last" column index is rebuilt each render
+  ensureWOLookback();
   const r = ROUTINE[currentDay];
   const data = loadWOData(currentDay);
   let h = `<div class="day-header"><h2>${r.day} — ${r.label}</h2></div>`;
@@ -3245,21 +3304,11 @@ function renderExtraHTML(extra, xi) {
       <div class="ex-check${allDone ? ' done' : ''}">${allDone ? '&#10003;' : ''}</div>
     </div>
   </div>
+  ${lastLabel(lastTime(extra.name)) ? `<div class="last-best">${lastLabel(lastTime(extra.name))}</div>` : ''}
   <div class="sets-table">
-    <div class="set-header"><span>SET</span><span>WT (${unitPref})</span><span>REPS</span><span></span></div>`;
-  extra.sets_data.forEach((set, si) => {
-    const lock = set.done && !woUnlocked ? 'disabled' : '';
-    card += `<div class="set-row${set.done ? ' done-row' : ''}">
-      <span class="set-num">${si+1}</span>
-      <input class="set-input" type="number" inputmode="decimal" placeholder="—"
-        value="${set.w}" data-extra="${xi}" data-si="${si}" data-f="w" ${lock}>
-      <input class="set-input" type="number" inputmode="numeric" placeholder="—"
-        value="${set.r}" data-extra="${xi}" data-si="${si}" data-f="r" ${lock}>
-      <button class="set-done-btn${set.done ? ' active' : ''}" data-extra="${xi}" data-si="${si}">
-        ${set.done ? '&#10003;' : '&#9675;'}
-      </button>
-    </div>`;
-  });
+    ${SET_HEADER()}`;
+  const xlt = lastTime(extra.name);
+  extra.sets_data.forEach((set, si) => { card += setRowHTML(set, si, `data-extra="${xi}"`, xlt); });
   card += `</div></div>`;
   return card;
 }
@@ -3385,7 +3434,7 @@ function openLiftHistory(exName, ei, dow) {
       const setsHtml = e.sets.map((s, si) =>
         `<div class="hist-set-row">
           <span class="hist-set-num">Set ${si+1}</span>
-          <span class="hist-set-val">${s.w ? s.w + ' ' + unitPref : '—'} &times; ${s.r || '—'} reps</span>
+          <span class="hist-set-val${gradeClass(s.g)}">${s.w ? s.w + ' ' + unitPref : '—'} &times; ${s.r || '—'} reps</span>
         </div>`
       ).join('');
       return `<div class="hist-entry"><div class="hist-entry-date">${dateStr}</div>${setsHtml}</div>`;
@@ -3444,6 +3493,20 @@ function attachWOListeners(data) {
       if (set.done) { woUnlocked = false; updateLockBtn(); autoStartTimer(); }
       saveWOData(currentDay, data);
       renderWOContent(); renderWOTabs();
+    });
+  });
+  // Form grade: blank (decent) -> good -> poor -> blank. Works on locked (done) sets too:
+  // you grade a set after finishing it.
+  document.querySelectorAll('.set-grade-btn').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const si = +btn.dataset.si;
+      const set = btn.dataset.ex !== undefined
+        ? data.exercises[+btn.dataset.ex].sets[si]
+        : data.extras[+btn.dataset.extra].sets_data[si];
+      set.g = !set.g ? 'good' : set.g === 'good' ? 'poor' : '';
+      if (!set.g) delete set.g;
+      saveWOData(currentDay, data);
+      renderWOContent();
     });
   });
   document.querySelectorAll('.log-cb[data-note]').forEach(cb => {
