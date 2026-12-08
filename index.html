@@ -171,30 +171,31 @@ body {
 /* ── Set Table ───────────────────────────────────────── */
 .sets-table { border-top: 1px solid var(--border); }
 .set-header {
-  display: grid; grid-template-columns: 20px 50px 1fr 1fr 32px 36px; gap: 6px;
+  display: grid; grid-template-columns: 20px 50px 1fr 1fr 40px; gap: 6px;
   padding: 5px 14px; font-size: 10px; color: var(--muted);
   text-transform: uppercase; letter-spacing: 0.06em; background: rgba(0,0,0,0.2);
 }
 .set-header span:nth-child(n+2) { text-align: center; }
 .set-row {
-  display: grid; grid-template-columns: 20px 50px 1fr 1fr 32px 36px;
+  display: grid; grid-template-columns: 20px 50px 1fr 1fr 40px;
   padding: 7px 14px; align-items: center;
   border-top: 1px solid var(--border); gap: 6px; transition: opacity 0.2s;
 }
-.set-row.done-row { opacity: 0.5; }
-.set-row.done-row.g-good, .set-row.done-row.g-poor { opacity: 0.85; }
-/* Form grade per set (Michael 12/7/2026): blank = decent, green = good, red = poor */
+.set-row.done-row { opacity: 0.85; }
+/* Form box = the set's done button (Michael 12/7/2026). Tap 1 = done, decent (yellow ~),
+   tap 2 = good (green check), tap 3 = poor (red X); the row locks on tap 1. */
 .set-last { font-size: 12px; color: var(--muted); text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .set-last.g-good, .hist-set-val.g-good { color: var(--accent); font-weight: 700; }
 .set-last.g-poor, .hist-set-val.g-poor { color: var(--red); font-weight: 700; }
 .set-row.g-good .set-input { color: var(--accent); }
 .set-row.g-poor .set-input { color: var(--red); }
 .set-grade-btn {
-  width: 28px; height: 28px; border-radius: 7px; justify-self: center;
+  width: 36px; height: 36px; border-radius: 9px; justify-self: center;
   border: 2px solid var(--border); background: transparent; color: transparent;
-  font-size: 15px; font-weight: 900; cursor: pointer; padding: 0;
+  font-size: 18px; font-weight: 900; cursor: pointer; padding: 0;
   display: flex; align-items: center; justify-content: center; user-select: none;
 }
+.set-grade-btn.g-ok   { background: #facc15; border-color: #facc15; color: #000; font-size: 22px; }
 .set-grade-btn.g-good { background: var(--accent); border-color: var(--accent); color: #000; }
 .set-grade-btn.g-poor { background: var(--red); border-color: var(--red); color: #000; }
 .set-num { font-size: 13px; color: var(--muted); font-weight: 700; }
@@ -2786,8 +2787,31 @@ async function sbDelete(table, match) {
 }
 
 // ── Main Tab Switching ────────────────────────────────
+// Keep the screen on while the Workout tab is showing (Michael 12/7/2026).
+// Screen Wake Lock: the phone drops it when the app goes to the background,
+// so it is asked for again each time the app comes back.
+let _wakeLock = null, _wakeBusy = false;
+async function updateWakeLock() {
+  if (!('wakeLock' in navigator) || _wakeBusy) return;
+  const want = activeTab === 'workout' && document.visibilityState === 'visible';
+  _wakeBusy = true;
+  try {
+    if (want && !_wakeLock) {
+      _wakeLock = await navigator.wakeLock.request('screen');
+      _wakeLock.addEventListener('release', () => { _wakeLock = null; });
+    } else if (!want && _wakeLock) {
+      await _wakeLock.release(); _wakeLock = null;
+    }
+  } catch { _wakeLock = null; }
+  _wakeBusy = false;
+}
+document.addEventListener('visibilitychange', updateWakeLock);
+// If the first ask didn't take (some phones want a tap first), any tap asks again.
+document.addEventListener('pointerdown', () => { if (!_wakeLock) updateWakeLock(); }, {passive: true});
+
 function switchMainTab(tab) {
   activeTab = tab;
+  updateWakeLock();
   localStorage.setItem('activeTab', tab);
   document.querySelectorAll('.tab-view').forEach(v => v.style.display = 'none');
   document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
@@ -3056,6 +3080,7 @@ function setRowHTML(set, si, attr, lt) {
   const prev = lt && lt.sets[si];
   const prevTxt = prev && (prev.w || prev.r) ? `${prev.w || 'BW'}&times;${prev.r || '—'}` : '&mdash;';
   const g = set.g || '';
+  const box = !set.done ? '' : g === 'good' ? ' g-good' : g === 'poor' ? ' g-poor' : ' g-ok';
   return `<div class="set-row${set.done ? ' done-row' : ''}${gradeClass(g)}">
     <span class="set-num">${si+1}</span>
     <span class="set-last${gradeClass(prev && prev.g)}">${prevTxt}</span>
@@ -3063,13 +3088,10 @@ function setRowHTML(set, si, attr, lt) {
       value="${set.w}" ${attr} data-si="${si}" data-f="w" ${lock}>
     <input class="set-input" type="number" inputmode="numeric" placeholder="—"
       value="${set.r}" ${attr} data-si="${si}" data-f="r" ${lock}>
-    <button class="set-grade-btn${gradeClass(g)}" ${attr} data-si="${si}" title="Form: tap once = good, twice = poor">${g === 'good' ? '&#10003;' : g === 'poor' ? '&#10005;' : ''}</button>
-    <button class="set-done-btn${set.done ? ' active' : ''}" ${attr} data-si="${si}">
-      ${set.done ? '&#10003;' : '&#9675;'}
-    </button>
+    <button class="set-grade-btn${box}" ${attr} data-si="${si}" title="Tap 1 = done (decent), 2 = good form, 3 = poor form">${!set.done ? '' : g === 'good' ? '&#10003;' : g === 'poor' ? '&#10005;' : '~'}</button>
   </div>`;
 }
-const SET_HEADER = () => `<div class="set-header"><span>SET</span><span>LAST</span><span>WT (${unitPref})</span><span>REPS</span><span>FORM</span><span></span></div>`;
+const SET_HEADER = () => `<div class="set-header"><span>SET</span><span>LAST</span><span>WT (${unitPref})</span><span>REPS</span><span>FORM</span></div>`;
 
 // Week label
 function renderWeekLabel() {
@@ -3463,50 +3485,34 @@ function attachWOListeners(data) {
       saveWOData(currentDay, data);
     });
   });
-  // Routine done buttons
-  document.querySelectorAll('.set-done-btn[data-ex]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const ei = +btn.dataset.ex, si = +btn.dataset.si;
-      const set = data.exercises[ei].sets[si];
-      if (set.done && !woUnlocked) { flashLock(); return; } // locked: can't uncheck
-      const wEl = document.querySelector(`.set-input[data-ex="${ei}"][data-si="${si}"][data-f="w"]`);
-      const rEl = document.querySelector(`.set-input[data-ex="${ei}"][data-si="${si}"][data-f="r"]`);
-      if (wEl) set.w = wEl.value;
-      if (rEl) set.r = rEl.value;
-      set.done = !set.done;
-      if (set.done) { woUnlocked = false; updateLockBtn(); autoStartTimer(); }
-      saveWOData(currentDay, data);
-      renderWOContent(); renderWOTabs();
-    });
-  });
-  // Extra lift done buttons
-  document.querySelectorAll('.set-done-btn[data-extra]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const xi = +btn.dataset.extra, si = +btn.dataset.si;
-      const set = data.extras[xi].sets_data[si];
-      if (set.done && !woUnlocked) { flashLock(); return; } // locked: can't uncheck
-      const wEl = document.querySelector(`.set-input[data-extra="${xi}"][data-si="${si}"][data-f="w"]`);
-      const rEl = document.querySelector(`.set-input[data-extra="${xi}"][data-si="${si}"][data-f="r"]`);
-      if (wEl) set.w = wEl.value;
-      if (rEl) set.r = rEl.value;
-      set.done = !set.done;
-      if (set.done) { woUnlocked = false; updateLockBtn(); autoStartTimer(); }
-      saveWOData(currentDay, data);
-      renderWOContent(); renderWOTabs();
-    });
-  });
-  // Form grade: blank (decent) -> good -> poor -> blank. Works on locked (done) sets too:
-  // you grade a set after finishing it.
+  // Form box = the set's done button (Michael 12/7/2026).
+  // Not done -> tap 1: done + decent (yellow ~), locks the row, starts the rest timer
+  // -> tap 2: good (green check) -> tap 3: poor (red X) -> tap 4: back to decent.
+  // With the padlock open, the tap after poor clears the set (not done) instead.
   document.querySelectorAll('.set-grade-btn').forEach(btn => {
     btn.addEventListener('click', () => {
       const si = +btn.dataset.si;
-      const set = btn.dataset.ex !== undefined
-        ? data.exercises[+btn.dataset.ex].sets[si]
-        : data.extras[+btn.dataset.extra].sets_data[si];
-      set.g = !set.g ? 'good' : set.g === 'good' ? 'poor' : '';
-      if (!set.g) delete set.g;
+      const isEx = btn.dataset.ex !== undefined;
+      const set = isEx ? data.exercises[+btn.dataset.ex].sets[si]
+                       : data.extras[+btn.dataset.extra].sets_data[si];
+      if (!set.done) {
+        const sel = isEx ? `[data-ex="${btn.dataset.ex}"]` : `[data-extra="${btn.dataset.extra}"]`;
+        const wEl = document.querySelector(`.set-input${sel}[data-si="${si}"][data-f="w"]`);
+        const rEl = document.querySelector(`.set-input${sel}[data-si="${si}"][data-f="r"]`);
+        if (wEl) set.w = wEl.value;
+        if (rEl) set.r = rEl.value;
+        set.done = true; delete set.g;
+        woUnlocked = false; updateLockBtn(); autoStartTimer();
+      } else if (!set.g) {
+        set.g = 'good';
+      } else if (set.g === 'good') {
+        set.g = 'poor';
+      } else {
+        delete set.g;
+        if (woUnlocked) set.done = false;
+      }
       saveWOData(currentDay, data);
-      renderWOContent();
+      renderWOContent(); renderWOTabs();
     });
   });
   document.querySelectorAll('.log-cb[data-note]').forEach(cb => {
