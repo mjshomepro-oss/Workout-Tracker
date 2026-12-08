@@ -1,6 +1,6 @@
 {
-  "name": "Workout Tracker",
-  "short_name": "Workout",
+  "name": "Health and Fitness",
+  "short_name": "Health & Fitness",
   "start_url": ".",
   "display": "standalone",
   "background_color": "#111827",
