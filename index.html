@@ -793,6 +793,29 @@ body {
   border: none; padding: 10px; cursor: pointer; margin-top: 4px;
 }
 
+/* ── Trends (History > Trends) ───────────────────────── */
+.tr-wrap { padding: 12px 12px 4px; }
+.tr-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 14px 12px; margin-bottom: 12px; }
+.tr-h { font-size: 15px; font-weight: 700; margin-bottom: 10px; }
+.tr-focus { display: flex; align-items: center; gap: 14px; }
+.tr-big { font-size: 28px; font-weight: 700; line-height: 1.2; }
+.tr-sub { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.tr-rl { font-size: 11.5px; font-weight: 700; }
+.tr-refs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin: 14px 0 10px; padding-top: 12px; border-top: 1px solid var(--border); text-align: center; }
+.tr-tbl { width: 100%; border-collapse: collapse; font-size: 12px; }
+.tr-tbl th { font-weight: 600; color: var(--muted); font-size: 10.5px; text-align: right; padding: 4px 0 4px 6px; white-space: nowrap; }
+.tr-tbl td { padding: 5px 0 5px 6px; border-top: 1px solid var(--border); text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
+.tr-tbl td:first-child { text-align: left; padding-left: 0; color: var(--text); }
+.tr-tbl td.tr-now { font-weight: 700; color: var(--text); }
+.tr-sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.tr-leg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); margin-bottom: 8px; }
+.tr-leg span { display: inline-flex; align-items: center; gap: 5px; }
+.tr-ln { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.tr-dash { width: 14px; height: 0; border-top: 2px dashed; display: inline-block; }
+.tr-read { font-size: 12px; min-height: 36px; margin-bottom: 4px; line-height: 1.5; }
+.tr-toggle { width: 100%; margin-top: 10px; padding: 9px; background: var(--surface2); border: none; border-radius: 9px; color: var(--text); font-size: 12px; font-weight: 600; cursor: pointer; }
+.tr-note { font-size: 11px; color: var(--muted); padding: 0 4px 8px; line-height: 1.45; }
+
 @supports (padding-bottom: env(safe-area-inset-bottom)) {
   .bottom-nav { padding-bottom: env(safe-area-inset-bottom); }
 }
@@ -907,10 +930,12 @@ body {
     <button class="hst-btn active" id="hst-daily" onclick="switchHistTab('daily')">Daily Log</button>
     <button class="hst-btn" id="hst-meals" onclick="switchHistTab('meals')">Meal Items</button>
     <button class="hst-btn" id="hst-workouts" onclick="switchHistTab('workouts')">Workouts</button>
+    <button class="hst-btn" id="hst-trends" onclick="switchHistTab('trends')">Trends</button>
   </div>
   <div id="history-root"><div class="s-loading">Loading history…</div></div>
   <div id="history-meals-root" style="display:none"></div>
   <div id="history-workouts-root" style="display:none"></div>
+  <div id="history-trends-root" style="display:none"></div>
 </div>
 
 <!-- ══ OVERLAYS ════════════════════════════════════════ -->
@@ -2848,6 +2873,7 @@ function switchMainTab(tab) {
     pill.classList.remove('visible');
     fab.classList.remove('visible');
     histLoaded = true; loadHistory();
+    if (histSubTab === 'trends') loadTrends();
   }
 }
 
@@ -5753,11 +5779,260 @@ function switchHistTab(tab) {
   document.getElementById('hst-daily').classList.toggle('active', tab === 'daily');
   document.getElementById('hst-meals').classList.toggle('active', tab === 'meals');
   document.getElementById('hst-workouts').classList.toggle('active', tab === 'workouts');
+  document.getElementById('hst-trends').classList.toggle('active', tab === 'trends');
   document.getElementById('history-root').style.display          = tab === 'daily'    ? '' : 'none';
   document.getElementById('history-meals-root').style.display    = tab === 'meals'    ? '' : 'none';
   document.getElementById('history-workouts-root').style.display = tab === 'workouts' ? '' : 'none';
+  document.getElementById('history-trends-root').style.display   = tab === 'trends'   ? '' : 'none';
   if (tab === 'meals'    && !histMealsLoaded)    { histMealsLoaded = true; loadMealItems(); }
   if (tab === 'workouts' && !histWorkoutsLoaded) { histWorkoutsLoaded = true; loadWorkoutHistory(); }
+  if (tab === 'trends') loadTrends();   // always re-read: the 2-week pie rolls with the food log
+}
+
+// ══ TRENDS (History > Trends) ═════════════════════════
+// Where saturated fat and added sugar come from (pies) and the day-by-day lines
+// since the sick week. Added 12/10/2026; Michael: "I am interested in how the
+// 2 week pie chart starts to clean up", so the 2-week pie rolls with the calendar.
+// Complete days only: everything stops at yesterday.
+const TR_AFTER    = '2026-10-05';   // first day after the sick week (Sep 28 - Oct 4)
+const TR_BEFORE   = '2026-09-27';   // last day before it
+const TR_SAT_FROM = '2026-08-03';   // fat was not logged before this
+const TR_SAT_REAL = '2026-11-02';   // saturated fat before this is estimated from food names
+const TR_X0 = 36, TR_X1 = 352;
+const TR_C = { blue:'#338ced', orange:'#e76624', aqua:'#00a888', yellow:'#d28e05', magenta:'#e24d8b', green:'#0aac23', violet:'#9887ef', red:'#eb6263', other:'#6b7280' };
+// Rules run top to bottom, first match wins; anything unmatched is "else".
+const TR_SAT_RULES = [
+  ['shakes',  /shake/i],
+  ['quest',   /quest|protein bar/i],
+  ['pb',      /peanut butter|pb ?&|pb&j|\bjif\b/i],
+  ['sweetpot',/sweet potato with butter/i],
+  ['eggs',    /\beggs?\b(?! noodles)|bacon|french toast|pancake|waffle|croissant|omelet/i],
+  ['beef',    /burger|cheesesteak|taco|chili|meatloaf|lasagna|pizza|patty melt|hot ?dog|frank|stroganoff|beef|steak|ribs|quesadilla|enchilada|mac & cheese|alfredo|sausage|burrito|sloppy|manwich|pork|\bham\b|chipotle|cheesy|ravioli|casserole|pot pie|meaty|kielbasa|brisket/i],
+  ['else',    /rice krispies|cereal|raisin bran|coffee|latte|frappuccino|chiller|milk/i],
+  ['goat',    /goat cheese/i],
+  ['chicken', /chicken|chick-fil-a|chix|salmon|tilapia|sushi|sashimi|tuna|turkey|salad|nuggets|shrimp|roll/i],
+];
+const TR_SAT_GROUPS = [
+  { k:'beef',     n:'Beef, pork & cheese dinners', c:TR_C.blue },
+  { k:'shakes',   n:'Milk shakes',                 c:TR_C.orange },
+  { k:'chicken',  n:'Chicken, fish & salads',      c:TR_C.aqua },
+  { k:'eggs',     n:'Eggs & breakfast plates',     c:TR_C.yellow },
+  { k:'quest',    n:'Quest & protein bars',        c:TR_C.magenta },
+  { k:'pb',       n:'Peanut butter',               c:TR_C.green },
+  { k:'sweetpot', n:'Sweet potato with butter',    c:TR_C.violet },
+  { k:'goat',     n:'Goat cheese',                 c:TR_C.red },
+  { k:'else',     n:'Everything else',             c:TR_C.other },
+];
+const TR_SUG_RULES = [
+  ['ricecakes', /rice cakes/i],
+  ['jelly',     /jelly|pb ?&|pb&j|jam\b|peanut butter &/i],
+  ['drinks',    /frappuccino|chiller/i],
+  ['syrup',     /syrup|pancake|waffle|french toast/i],
+  ['cereal',    /rice krispies|cereal|raisin bran/i],
+  ['snack',     /cream pie|creme pie|cookie|cupcake|pop-tart|granola|ice cream|candy|brownie|cake|donut|chocolate(?! crunch)/i],
+  ['shake',     /shake|quest|protein bar/i],
+  ['honey',     /kale salad/i],
+  ['drinks',    /iced tea|sweet tea|protein coffee|gatorlyte|gatorade(?!.*bar)|porch rocker|radler|cider|lager|\bale\b|beer|juice|soda|lemonade|nutrition drink|coffee/i],
+];
+const TR_SUG_GROUPS = [
+  { k:'ricecakes', n:'Flavored rice cakes',     c:TR_C.blue },
+  { k:'jelly',     n:'Jelly on PB&J',           c:TR_C.aqua },
+  { k:'honey',     n:'Honey on kale salad',     c:TR_C.red },
+  { k:'shake',     n:'Shake powder & bars',     c:TR_C.yellow },
+  { k:'drinks',    n:'Sweet drinks',            c:TR_C.orange },
+  { k:'snack',     n:'Snack cakes & cookies',   c:TR_C.magenta },
+  { k:'syrup',     n:'Syrup breakfasts',        c:TR_C.green },
+  { k:'cereal',    n:'Cereal with sugar',       c:TR_C.violet },
+  { k:'else',      n:'Meals, sauces & the rest',c:TR_C.other },
+];
+let _tr = null, trMode = 'avg';
+const _trGroupCache = new Map();
+function trGroup(name, rules, tag) {
+  const key = tag + name;
+  if (_trGroupCache.has(key)) return _trGroupCache.get(key);
+  const n = String(name || '').replace(/corn cake( casserole)?/ig, '');
+  let g = 'else';
+  for (const [k, re] of rules) { if (re.test(n)) { g = k; break; } }
+  _trGroupCache.set(key, g);
+  return g;
+}
+function trShift(ymd, n) { const d = new Date(ymd + 'T12:00:00'); d.setDate(d.getDate() + n); return scYmd(d); }
+function trFmt(ymd) { return new Date(ymd + 'T12:00:00').toLocaleDateString('en-US', {month:'short', day:'numeric'}); }
+function trAgg(col, rules, tag, lo, hi) {
+  const tot = {}, days = new Set(); let T = 0;
+  for (const r of _tr.foods) {
+    if (r.log_date < lo || r.log_date > hi) continue;
+    days.add(r.log_date);
+    const v = +r[col] || 0;
+    if (!v) continue;
+    const g = trGroup(r.food_name, rules, tag);
+    tot[g] = (tot[g] || 0) + v; T += v;
+  }
+  return { tot, T, days: days.size, perDay: days.size ? T / days.size : 0 };
+}
+function trPie(agg, groups, size, label) {
+  const c = size / 2, r = size / 2 - 1;
+  if (!agg.T) return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${label}: nothing logged"><circle cx="${c}" cy="${c}" r="${r}" fill="none" stroke="var(--border)" stroke-dasharray="3 3"/></svg>`;
+  const parts = groups.map(g => [g, (agg.tot[g.k] || 0) / agg.T]).filter(p => p[1] > 0.0005);
+  const alt = label + ': ' + parts.map(p => p[0].n + ' ' + Math.round(p[1] * 100) + '%').join(', ');
+  let a = -Math.PI / 2, out = '';
+  if (parts.length === 1) out = `<circle cx="${c}" cy="${c}" r="${r}" fill="${parts[0][0].c}"/>`;
+  else for (const [g, f] of parts) {
+    const a1 = a + f * 2 * Math.PI;
+    const p = t => (c + r * Math.cos(t)).toFixed(2) + ' ' + (c + r * Math.sin(t)).toFixed(2);
+    out += `<path d="M${c} ${c}L${p(a)}A${r} ${r} 0 ${f > 0.5 ? 1 : 0} 1 ${p(a1)}Z" fill="${g.c}" stroke="var(--surface)" stroke-width="1.5" stroke-linejoin="round"/>`;
+    a = a1;
+  }
+  return `<svg width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" role="img" aria-label="${escHtml(alt)}">${out}</svg>`;
+}
+function trPct(agg, k) {
+  if (!agg.T) return '—';
+  const v = (agg.tot[k] || 0) / agg.T * 100;
+  return v > 0 && v < 0.5 ? '<1%' : Math.round(v) + '%';
+}
+function trNutrientCard(title, col, rules, groups, tag, from, limit, end) {
+  const w2 = trShift(end, -13), p2hi = trShift(end, -14), p2lo = trShift(end, -27);
+  const now = trAgg(col, rules, tag, w2, end), prev = trAgg(col, rules, tag, p2lo, p2hi);
+  const since = trAgg(col, rules, tag, TR_AFTER, end), before = trAgg(col, rules, tag, from, TR_BEFORE), whole = trAgg(col, rules, tag, from, end);
+  const g1 = v => (Math.round(v * 10) / 10).toFixed(1);
+  const clr = now.perDay > limit ? 'var(--red)' : 'var(--accent)';
+  const ref = (lbl, sub, agg) => `<div><div class="tr-rl">${lbl}</div><div class="tr-sub" style="font-size:10.5px">${sub}</div>
+      <div style="margin:6px 0 4px">${trPie(agg, groups, 84, title + ', ' + lbl)}</div><div class="tr-sub">${agg.days ? g1(agg.perDay) + ' g a day' : 'no data'}</div></div>`;
+  return `<div class="tr-card">
+    <div class="tr-h">${title}</div>
+    <div class="tr-focus">
+      <div style="flex:none">${trPie(now, groups, 150, title + ', past 2 weeks')}</div>
+      <div>
+        <div class="tr-rl" style="font-size:13px">Past 2 weeks</div>
+        <div class="tr-sub">${trFmt(w2)} to ${trFmt(end)}</div>
+        <div class="tr-big" style="color:${clr}">${now.days ? g1(now.perDay) : '—'}<span style="font-size:13px;font-weight:600"> g a day</span></div>
+        <div class="tr-sub">limit ${limit} g</div>
+        <div class="tr-sub" style="margin-top:6px">2 weeks before that: ${prev.days ? g1(prev.perDay) + ' g' : 'no data'}</div>
+      </div>
+    </div>
+    <div class="tr-refs">
+      ${ref('Since Oct 5', trFmt(TR_AFTER) + ' to ' + trFmt(end), since)}
+      ${ref('Before sick week', trFmt(from) + ' to ' + trFmt(TR_BEFORE), before)}
+      ${ref('Whole log', trFmt(from) + ' to ' + trFmt(end), whole)}
+    </div>
+    <table class="tr-tbl">
+      <tr><th></th><th>2 wks</th><th>Since 10/5</th><th>Before</th><th>Whole</th></tr>
+      ${groups.map(g => `<tr><td><i class="tr-sw" style="background:${g.c}"></i>${g.n}</td><td class="tr-now">${trPct(now, g.k)}</td><td>${trPct(since, g.k)}</td><td>${trPct(before, g.k)}</td><td>${trPct(whole, g.k)}</td></tr>`).join('')}
+    </table>
+  </div>`;
+}
+function trBuildLine(end) {
+  const days = [];
+  for (let d = TR_AFTER; d <= end; d = trShift(d, 1)) days.push(d);
+  const sug = {}, sat = {}, has = {};
+  for (const r of _tr.foods) {
+    if (r.log_date < TR_AFTER || r.log_date > end) continue;
+    has[r.log_date] = 1;
+    sug[r.log_date] = (sug[r.log_date] || 0) + (+r.added_sugar_g || 0);
+    if (r.sat_fat_g != null) sat[r.log_date] = (sat[r.log_date] || 0) + (+r.sat_fat_g);
+  }
+  const wt = {}; _tr.weights.forEach(w => { wt[w.log_date] = +w.weight_lbs; });
+  const S = days.map(d => has[d] ? sug[d] : null), F = days.map(d => d in sat ? sat[d] : null), W = days.map(d => d in wt ? wt[d] : null);
+  const roll = a => a.map((_, i) => { const w = a.slice(Math.max(0, i - 6), i + 1).filter(v => v != null); return w.length ? w.reduce((s, v) => s + v, 0) / w.length : null; });
+  return { days, raw: {S, F, W}, avg: {S: roll(S), F: roll(F), W: roll(W)} };
+}
+function trLineSvg() {
+  const L = _tr.line, D = L[trMode], N = L.days.length;
+  const T0 = 10, T1 = 180, B0 = 206, B1 = 290;
+  const x = i => TR_X0 + (N > 1 ? i * (TR_X1 - TR_X0) / (N - 1) : 0);
+  const hi = Math.max(40, ...D.S.concat(D.F).filter(v => v != null));
+  const step = hi > 100 ? 40 : 20, top = Math.ceil(hi / step) * step;
+  const y = v => T1 - v / top * (T1 - T0);
+  const ws = D.W.filter(v => v != null);
+  const wLo = ws.length ? Math.floor((Math.min(...ws) - 1) / 2) * 2 : 140, wHi = ws.length ? Math.ceil((Math.max(...ws) + 1) / 2) * 2 : 150;
+  const wStep = wHi - wLo > 8 ? 4 : 2;
+  const yw = v => B1 - (v - wLo) / (wHi - wLo) * (B1 - B0);
+  const path = (a, yf, from, to) => { let p = ''; for (let i = from; i <= to; i++) if (a[i] != null) p += (p ? 'L' : 'M') + x(i).toFixed(1) + ' ' + yf(a[i]).toFixed(1); return p; };
+  const ln = (d, c, extra = '') => d ? `<path d="${d}" fill="none" stroke="${c}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" ${extra}/>` : '';
+  let g = '';
+  for (let v = 0; v <= top; v += step) g += `<line x1="${TR_X0}" x2="${TR_X1}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)" stroke-width="${v ? 0.6 : 1}"/><text x="${TR_X0 - 5}" y="${y(v) + 3.5}" text-anchor="end" font-size="10" fill="var(--muted)">${v}</text>`;
+  for (let v = wLo; v <= wHi; v += wStep) g += `<line x1="${TR_X0}" x2="${TR_X1}" y1="${yw(v)}" y2="${yw(v)}" stroke="var(--border)" stroke-width="0.6"/><text x="${TR_X0 - 5}" y="${yw(v) + 3.5}" text-anchor="end" font-size="10" fill="var(--muted)">${v}</text>`;
+  g += `<text x="2" y="${T0 + 1}" font-size="9" fill="var(--muted)">g</text><text x="2" y="${B0 - 4}" font-size="9" fill="var(--muted)">lb</text>`;
+  L.days.forEach((d, i) => {
+    if (i === 0 || d.slice(8) === '01') g += `<text x="${x(i)}" y="${B1 + 14}" text-anchor="${i === 0 ? 'start' : 'middle'}" font-size="10" fill="var(--muted)">${i === 0 ? trFmt(d) : new Date(d + 'T12:00:00').toLocaleDateString('en-US', {month:'short'})}</text>`;
+  });
+  const lim = (v, c) => v <= top ? `<line x1="${TR_X0}" x2="${TR_X1}" y1="${y(v)}" y2="${y(v)}" stroke="${c}" stroke-width="1.2" stroke-dasharray="5 4"/>` : '';
+  let iReal = L.days.findIndex(d => d >= TR_SAT_REAL); if (iReal < 0) iReal = N;
+  let dots = '';
+  if (trMode === 'raw') D.W.forEach((v, i) => { if (v != null) dots += `<circle cx="${x(i).toFixed(1)}" cy="${yw(v).toFixed(1)}" r="2.4" fill="${TR_C.aqua}"/>`; });
+  return `<svg id="tr-line" viewBox="0 0 360 310" style="width:100%;height:auto;display:block;touch-action:pan-y" role="img" aria-label="Added sugar, saturated fat and weight for each day since October 5">
+    ${g}${lim(36, TR_C.blue)}${lim(SAT_LIMIT, TR_C.orange)}
+    ${ln(path(D.S, y, 0, N - 1), TR_C.blue)}
+    ${ln(path(D.F, y, 0, Math.min(iReal, N - 1)), TR_C.orange, 'opacity="0.5"')}${ln(path(D.F, y, iReal, N - 1), TR_C.orange)}
+    ${ln(path(D.W, yw, 0, N - 1), TR_C.aqua)}${dots}
+    <line id="tr-cur" x1="0" x2="0" y1="${T0}" y2="${B1}" stroke="var(--muted)" stroke-width="1" visibility="hidden"/>
+  </svg>`;
+}
+function trPoint(ev) {
+  const svg = document.getElementById('tr-line');
+  if (!svg || !_tr || !_tr.line) return;
+  const L = _tr.line, N = L.days.length, b = svg.getBoundingClientRect();
+  const vx = (ev.clientX - b.left) / b.width * 360;
+  const i = Math.max(0, Math.min(N - 1, Math.round((vx - TR_X0) / (TR_X1 - TR_X0) * (N - 1))));
+  const cx = TR_X0 + (N > 1 ? i * (TR_X1 - TR_X0) / (N - 1) : 0);
+  const cur = document.getElementById('tr-cur');
+  cur.setAttribute('x1', cx); cur.setAttribute('x2', cx); cur.setAttribute('visibility', 'visible');
+  const D = L[trMode], f1 = v => v == null ? '—' : (Math.round(v * 10) / 10).toFixed(1);
+  const day = new Date(L.days[i] + 'T12:00:00').toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+  const sw = c => `<i class="tr-sw" style="background:${c};margin-right:4px"></i>`;
+  document.getElementById('tr-readout').innerHTML = `<b>${day}</b>${trMode === 'avg' ? ' (7-day average)' : ''}<br>`
+    + `${sw(TR_C.blue)}sugar ${f1(D.S[i])} g &nbsp; ${sw(TR_C.orange)}sat fat ${f1(D.F[i])} g${L.days[i] < TR_SAT_REAL ? ' est.' : ''} &nbsp; ${sw(TR_C.aqua)}${D.W[i] == null ? 'no weigh-in' : f1(D.W[i]) + ' lb'}`;
+}
+function trDrawLine() {
+  document.getElementById('tr-line-box').innerHTML = trLineSvg();
+  const svg = document.getElementById('tr-line');
+  svg.addEventListener('pointerdown', trPoint);
+  svg.addEventListener('pointermove', trPoint);
+  document.getElementById('tr-readout').innerHTML = 'Touch the chart to read a day.<br>&nbsp;';
+  document.getElementById('tr-toggle').textContent = trMode === 'avg' ? 'Show daily numbers' : 'Show 7-day average';
+}
+function trToggleMode() { trMode = trMode === 'avg' ? 'raw' : 'avg'; trDrawLine(); }
+function renderTrends() {
+  const root = document.getElementById('history-trends-root');
+  const end = trShift(scYmd(new Date()), -1);
+  const first = _tr.foods.length ? _tr.foods[0].log_date : TR_SAT_FROM;
+  _tr.line = trBuildLine(end);
+  root.innerHTML = `<div class="tr-wrap">
+    ${trNutrientCard('Saturated fat', 'sat_fat_g', TR_SAT_RULES, TR_SAT_GROUPS, 'f|', TR_SAT_FROM, SAT_LIMIT, end)}
+    ${trNutrientCard('Added sugar', 'added_sugar_g', TR_SUG_RULES, TR_SUG_GROUPS, 's|', first, 36, end)}
+    <div class="tr-card">
+      <div class="tr-h">Day by day since Oct 5</div>
+      <div class="tr-leg">
+        <span><i class="tr-ln" style="background:${TR_C.blue}"></i>Added sugar</span>
+        <span><i class="tr-dash" style="border-color:${TR_C.blue}"></i>limit 36 g</span>
+        <span><i class="tr-ln" style="background:${TR_C.orange}"></i>Saturated fat</span>
+        <span><i class="tr-dash" style="border-color:${TR_C.orange}"></i>limit ${SAT_LIMIT} g</span>
+        <span><i class="tr-ln" style="background:${TR_C.aqua}"></i>Weight</span>
+      </div>
+      <div class="tr-read" id="tr-readout"></div>
+      <div id="tr-line-box"></div>
+      <button class="tr-toggle" id="tr-toggle" onclick="trToggleMode()"></button>
+    </div>
+    <div class="tr-note">Complete days only, through yesterday (${trFmt(end)}). Foods are sorted into groups by their names, so a mixed plate counts under its main item. Saturated fat before Nov 2 is estimated (the faded part of the line). The sick week, Sep 28 to Oct 4, is left out of "Before" and "Since Oct 5". Days with no entry are bridged.</div>
+  </div>`;
+  trDrawLine();
+}
+async function loadTrends() {
+  const root = document.getElementById('history-trends-root');
+  if (!_tr) root.innerHTML = '<div class="s-loading">Loading trends…</div>';
+  try {
+    const foods = [];
+    for (let off = 0; off < 30000; off += 1000) {
+      const page = await sbGet('food_log', {select: 'log_date,food_name,sat_fat_g,added_sugar_g', order: 'log_date,id', limit: '1000', offset: String(off)});
+      foods.push(...page);
+      if (page.length < 1000) break;
+    }
+    const weights = await sbGet('daily_log', {select: 'log_date,weight_lbs', weight_lbs: 'not.is.null', log_date: `gte.${TR_AFTER}`, order: 'log_date', limit: '1000'});
+    _tr = { foods, weights };
+    renderTrends();
+  } catch (e) {
+    if (!_tr) root.innerHTML = `<div class="s-loading">Could not load trends: ${escHtml(e.message || String(e))}</div>`;
+  }
 }
 
 async function loadMealItems() {
