@@ -25,6 +25,23 @@
     const SB_URL = 'https://jfqzgkiuqfrgubclesaa.supabase.co';
     const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmcXpna2l1cWZyZ3ViY2xlc2FhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU2OTczMjIsImV4cCI6MjEwMTI3MzMyMn0.iVjNamifQWd6K6CpZMOMdHHf7CkvYowpm0QUWSwNAJk';
 
+    // The app's signed-in session (12/13/2026): the connect step answers to the signed-in owner only.
+    async function sessionToken() {
+      let s = null;
+      try { s = JSON.parse(localStorage.getItem('hf_session') || 'null'); } catch (_) {}
+      if (!s || !s.access_token) throw new Error('Open the app and sign in first, then connect again.');
+      if ((s.expires_at || 0) - 90 > Date.now() / 1000) return s.access_token;
+      const r = await fetch(`${SB_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST', headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: s.refresh_token }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.access_token) throw new Error('Open the app and sign in first, then connect again.');
+      localStorage.setItem('hf_session', JSON.stringify({ access_token: d.access_token, refresh_token: d.refresh_token,
+        expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600) }));
+      return d.access_token;
+    }
+
     async function handleCallback() {
       const params = new URLSearchParams(window.location.search);
       const code = params.get('code');
@@ -49,7 +66,7 @@
       try {
         const res = await fetch(`${SB_URL}/functions/v1/google-health-auth`, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY },
+          headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + await sessionToken() },
           body: JSON.stringify({ code }),
         });
         const data = await res.json();

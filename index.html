@@ -1267,6 +1267,131 @@ body {
 const SB_URL = 'https://jfqzgkiuqfrgubclesaa.supabase.co';
 const SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6ImpmcXpna2l1cWZyZ3ViY2xlc2FhIiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODU2OTczMjIsImV4cCI6MjEwMTI3MzMyMn0.iVjNamifQWd6K6CpZMOMdHHf7CkvYowpm0QUWSwNAJk';
 const FN_URL = `${SB_URL}/functions/v1/analyze-food`;
+
+// ── Sign-in (12/13/2026, wt-v128) ─────────────────────
+// Michael: "let's lock it up. I didn't realize it was open to the public." The app signs in (Supabase Auth, the one
+// account) and every request carries that session; the tables and functions answer to that account only.
+// SB_KEY only names the project: by itself it opens nothing.
+const AUTH_LS = 'hf_session';
+function readStoredSession() {
+  try { const s = JSON.parse(localStorage.getItem(AUTH_LS) || 'null'); return s && s.access_token && s.refresh_token ? s : null; } catch (_) { return null; }
+}
+let _sess = readStoredSession();
+let _refreshing = null;
+function saveSession(s) {
+  _sess = s;
+  try { if (s) localStorage.setItem(AUTH_LS, JSON.stringify(s)); else localStorage.removeItem(AUTH_LS); } catch (_) {}
+}
+function sessionFrom(d) {
+  return { access_token: d.access_token, refresh_token: d.refresh_token,
+           expires_at: d.expires_at || Math.floor(Date.now() / 1000) + (d.expires_in || 3600) };
+}
+// Another open copy of the app (a browser tab beside the installed app) may have renewed the session already.
+// Renewing with the old ticket a second time would end the session everywhere, so take the stored one first.
+function adoptStoredSession() {
+  const s = readStoredSession();
+  if (s && _sess && s.refresh_token !== _sess.refresh_token) { _sess = s; return true; }
+  return false;
+}
+function refreshSession() {
+  if (!_sess) return Promise.resolve(null);
+  if (_refreshing) return _refreshing;
+  _refreshing = (async () => {
+    try {
+      if (adoptStoredSession() && _sess.expires_at - 90 > Date.now() / 1000) return _sess.access_token;
+      const r = await fetch(`${SB_URL}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST', headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refresh_token: _sess.refresh_token }),
+      });
+      if (r.ok) {
+        const d = await r.json();
+        if (d && d.access_token && d.refresh_token) { saveSession(sessionFrom(d)); return _sess.access_token; }
+      }
+      if (r.status === 400 || r.status === 401 || r.status === 403) {
+        if (adoptStoredSession()) return _sess.access_token;
+        saveSession(null); showSignIn('Please sign in again.');   // the session is over
+        return null;
+      }
+      return _sess ? _sess.access_token : null;   // the server is having trouble: keep the session
+    } catch (_) {
+      return _sess ? _sess.access_token : null;   // offline: keep the session and try again later
+    } finally { _refreshing = null; }
+  })();
+  return _refreshing;
+}
+async function accessToken() {
+  if (!_sess) return null;
+  if (_sess.expires_at - 90 > Date.now() / 1000) return _sess.access_token;
+  return refreshSession();
+}
+async function authHeaders(extra) {
+  const t = await accessToken();
+  if (!t) throw new Error('Not signed in');
+  return { ...(extra || {}), 'apikey': SB_KEY, 'Authorization': `Bearer ${t}` };
+}
+// fetch with the session on it; one retry with a renewed session if the server says the session is stale
+async function sbFetch(url, opts = {}) {
+  const go = async () => fetch(url, { ...opts, headers: await authHeaders(opts.headers) });
+  let r = await go();
+  if (r.status === 401 && _sess) {
+    const was = _sess.access_token;
+    const t = await refreshSession();
+    if (t && t !== was) r = await go();
+  }
+  return r;
+}
+function showSignIn(note) {
+  const put = () => {
+    let el = document.getElementById('signin-gate');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'signin-gate';
+      el.style.cssText = 'position:fixed;inset:0;z-index:100000;background:var(--bg,#111827);display:flex;align-items:center;justify-content:center;padding:24px;overflow:auto';
+      el.innerHTML = `
+        <form id="signin-form" autocomplete="on" style="width:100%;max-width:340px">
+          <div style="font-size:22px;font-weight:700;color:var(--text,#f9fafb);margin-bottom:4px">Health and Fitness</div>
+          <div id="signin-note" style="font-size:13px;color:var(--muted,#9ca3af);margin-bottom:18px">Sign in to open your log.</div>
+          <input id="signin-email" type="email" name="email" autocomplete="username" inputmode="email" autocapitalize="none" spellcheck="false" placeholder="Email" required
+            style="width:100%;box-sizing:border-box;padding:13px;margin-bottom:10px;border-radius:10px;border:1px solid var(--border,#374151);background:var(--surface,#1f2937);color:var(--text,#f9fafb);font-size:16px">
+          <input id="signin-pass" type="password" name="password" autocomplete="current-password" placeholder="Password" required
+            style="width:100%;box-sizing:border-box;padding:13px;margin-bottom:14px;border-radius:10px;border:1px solid var(--border,#374151);background:var(--surface,#1f2937);color:var(--text,#f9fafb);font-size:16px">
+          <button id="signin-go" type="submit"
+            style="width:100%;padding:14px;border-radius:10px;border:none;background:var(--accent,#22c55e);color:#052e16;font-size:16px;font-weight:700;cursor:pointer">Sign in</button>
+          <div id="signin-err" style="min-height:20px;margin-top:12px;font-size:13px;color:var(--red,#f87171)"></div>
+        </form>`;
+      document.body.appendChild(el);
+      el.querySelector('#signin-form').addEventListener('submit', doSignIn);
+    }
+    if (note) el.querySelector('#signin-note').textContent = note;
+  };
+  if (document.body) put(); else document.addEventListener('DOMContentLoaded', put);
+}
+async function doSignIn(ev) {
+  ev.preventDefault();
+  const btn = document.getElementById('signin-go'), err = document.getElementById('signin-err');
+  const email = document.getElementById('signin-email').value.trim(), password = document.getElementById('signin-pass').value;
+  if (!email || !password) return;
+  btn.disabled = true; btn.textContent = 'Signing in...'; err.textContent = '';
+  try {
+    const r = await fetch(`${SB_URL}/auth/v1/token?grant_type=password`, {
+      method: 'POST', headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ email, password }),
+    });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.access_token && d.refresh_token) {
+      saveSession(sessionFrom(d));
+      location.reload();   // start clean, with the session on every request
+      return;
+    }
+    err.textContent = r.status === 400 ? 'That email or password is not right.'
+      : r.status === 429 ? 'Too many tries. Wait a minute and try again.'
+      : 'Could not sign in (' + r.status + '). Try again.';
+  } catch (_) {
+    err.textContent = 'No connection. Check your signal and try again.';
+  }
+  btn.disabled = false; btn.textContent = 'Sign in';
+}
+if (!_sess) showSignIn();
 const CAL_TARGET  = 2000;
 // Calorie base by date (activity is earned on top). 11/20/2026, Michael: lean-gain mode. His intake held his
 // weight flat at ~2,600/day (maintenance), so the old 2,000 base read "over" every day; 2,400 + ~300 activity
@@ -1613,7 +1738,7 @@ async function checkGHConnected() {
   // Tokens table is locked to the service role; probe the sync function instead
   // (doubles as the initial sync when connected).
   try {
-    const res = await fetch(`${SB_URL}/functions/v1/google-health-sync`, { headers: { 'apikey': SB_KEY } });
+    const res = await sbFetch(`${SB_URL}/functions/v1/google-health-sync`);
     const data = await res.json();
     if (!data.error) {
       ghConnected = true;
@@ -1643,9 +1768,7 @@ function ghSyncedLabel() {
 async function bgSync() {
   if (!ghConnected) return;
   try {
-    const res = await fetch(`${SB_URL}/functions/v1/google-health-sync`, {
-      headers: { 'apikey': SB_KEY },
-    });
+    const res = await sbFetch(`${SB_URL}/functions/v1/google-health-sync`);
     const data = await res.json();
     if (!data.error) {
       ghData = data;
@@ -1684,9 +1807,7 @@ async function syncGoogleHealth() {
   const btn = document.querySelector('#gh-card-body button');
   if (btn) { btn.textContent = 'Syncing...'; btn.disabled = true; }
   try {
-    const res = await fetch(`${SB_URL}/functions/v1/google-health-sync`, {
-      headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
-    });
+    const res = await sbFetch(`${SB_URL}/functions/v1/google-health-sync`);
     const data = await res.json();
     if (data.error) throw new Error(data.error);
     ghData = data;
@@ -1710,7 +1831,7 @@ function renderStaples() {
       <div class="rc-mac">milk + oats &middot; build it</div>
     </button>` + allStaples().map((s, i) =>
     `<button class="recent-chip staple-chip" onclick="pickStapleFraction(${i})">
-      <div class="rc-name">${s.name}</div>
+      <div class="rc-name">${escHtml(s.name)}</div>
       <div class="rc-mac">${s.cal} cal &middot; ${Math.round(s.prot)}g P${s.custom && !s.checked ? ' &middot; <span style="color:var(--yellow)">unchecked</span>' : ''}</div>
     </button>`).join('');
 }
@@ -2784,35 +2905,31 @@ function updateNtHeader() {
 }
 
 // ── Supabase REST ─────────────────────────────────────
-const H = {
-  'apikey': SB_KEY,
-  'Authorization': `Bearer ${SB_KEY}`,
-  'Content-Type': 'application/json',
-};
+const H = { 'Content-Type': 'application/json' };   // sbFetch adds the signed-in session
 async function sbGet(table, qs = {}) {
   const url = new URL(`${SB_URL}/rest/v1/${table}`);
   Object.entries(qs).forEach(([k,v]) => url.searchParams.set(k,v));
-  const r = await fetch(url, {headers: H});
+  const r = await sbFetch(url, {headers: H});
   const data = await r.json();
   if (!r.ok) throw new Error(data?.message || `HTTP ${r.status}`);
   return data;
 }
 async function sbPost(table, data, upsert = false) {
   const h = {...H, 'Prefer': upsert ? 'resolution=merge-duplicates,return=representation' : 'return=representation'};
-  const r = await fetch(`${SB_URL}/rest/v1/${table}`, {method:'POST', headers:h, body:JSON.stringify(data)});
+  const r = await sbFetch(`${SB_URL}/rest/v1/${table}`, {method:'POST', headers:h, body:JSON.stringify(data)});
   return r.json();
 }
 async function sbPatch(table, match, data) {
   const url = new URL(`${SB_URL}/rest/v1/${table}`);
   Object.entries(match).forEach(([k,v]) => url.searchParams.set(k,`eq.${v}`));
   const h = {...H, 'Prefer':'return=representation'};
-  const r = await fetch(url, {method:'PATCH', headers:h, body:JSON.stringify(data)});
+  const r = await sbFetch(url, {method:'PATCH', headers:h, body:JSON.stringify(data)});
   return r.json();
 }
 async function sbDelete(table, match) {
   const url = new URL(`${SB_URL}/rest/v1/${table}`);
   Object.entries(match).forEach(([k,v]) => url.searchParams.set(k,`eq.${v}`));
-  await fetch(url, {method:'DELETE', headers:H});
+  await sbFetch(url, {method:'DELETE', headers:H});
 }
 
 // ── Main Tab Switching ────────────────────────────────
@@ -3156,7 +3273,7 @@ function renderWOTabs() {
 
 // Helpers
 function escHtml(s) {
-  return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;');
+  return String(s ?? '').replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/'/g,'&#39;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 }
 function pill(kind) {
   if (!kind || kind === 'main') return '';
@@ -3345,7 +3462,7 @@ function renderExtraHTML(extra, xi) {
   let card = `<div class="exercise-card${allDone ? ' completed' : ''}">`;
   card += `<div class="exercise-header">
     <div class="exercise-header-left">
-      <div class="exercise-name">${pill('main')}${extra.name}</div>
+      <div class="exercise-name">${pill('main')}${escHtml(extra.name)}</div>
       <div class="exercise-meta">${extra.sets_data.length} sets &times; ${extra.reps}
         ${lyftaUrl ? `&nbsp;<a href="${lyftaUrl}" target="_blank" style="color:var(--blue);font-size:10px">Video</a>` : ''}
         &nbsp;<a href="https://www.youtube.com/results?search_query=${encodeURIComponent(extra.name+' exercise form')}" target="_blank" style="color:var(--red);font-size:10px">YT</a>
@@ -3400,7 +3517,7 @@ function filterLifts(cat, btn) {
     const realIdx = EXTRA_LIFTS.indexOf(l);
     return `<div class="lift-item${selectedLiftIdx === realIdx ? ' selected' : ''}" onclick="selectLift(${realIdx}, this)">
       <div>
-        <div class="lift-item-name">${l.name}</div>
+        <div class="lift-item-name">${escHtml(l.name)}</div>
         <div class="lift-item-meta">${l.sets} sets &times; ${l.reps} &nbsp;&#183;&nbsp; ${l.cat}</div>
       </div>
     </div>`;
@@ -3989,7 +4106,7 @@ async function loadActivity() {
   actLoading = true;
   try {
     const [res, ghRows] = await Promise.all([
-      fetch(`${SB_URL}/functions/v1/google-health-activity`, { headers: { 'apikey': SB_KEY } }),
+      sbFetch(`${SB_URL}/functions/v1/google-health-activity`),
       sbGet('gh_daily', { order: 'log_date.desc', limit: '14' }).catch(() => []),
     ]);
     window._actDays = ghRows;
@@ -4035,7 +4152,7 @@ function renderActivity() {
         <div style="display:flex;align-items:center;gap:8px">
           <span style="font-size:18px">${ACT_ICONS[x.type] || '🏋️'}</span>
           <div style="flex:1">
-            <div style="font-size:14px;font-weight:600">${x.display_name || x.type}</div>
+            <div style="font-size:14px;font-weight:600">${escHtml(x.display_name || x.type)}</div>
             <div style="font-size:11px;color:var(--muted)">${actDateLabel(x.start_time)}</div>
           </div>
           <span style="font-family:monospace;font-size:15px;font-weight:600;color:var(--accent)">${x.calories} cal</span>
@@ -4224,7 +4341,7 @@ async function loadSleep() {
   if (slLoading) return;
   slLoading = true;
   try {
-    const res = await fetch(`${SB_URL}/functions/v1/google-health-sleep`, { headers: { 'apikey': SB_KEY } });
+    const res = await sbFetch(`${SB_URL}/functions/v1/google-health-sleep`);
     const data = await res.json();
     if (data.nights && data.nights.length) {
       slNights = data.nights;
@@ -5083,12 +5200,12 @@ function render() {
         ${rows.map(e => `
           <div class="food-row">
             <div class="food-info">
-              <div class="food-name-tx">${e.food_name}</div>
+              <div class="food-name-tx">${escHtml(e.food_name)}</div>
               <div class="food-mac">${parseFloat(e.protein_g||0).toFixed(0)}g P &middot; ${parseFloat(e.added_sugar_g||0).toFixed(0)}g S${parseFloat(e.fat_g||0) ? ` &middot; ${parseFloat(e.fat_g).toFixed(0)}g F${parseFloat(e.sat_fat_g||0) >= 0.5 ? ` (${parseFloat(e.sat_fat_g).toFixed(0)} sat)` : ''}` : ''}${parseFloat(e.carbs_g||0) ? ` &middot; ${parseFloat(e.carbs_g).toFixed(0)}g C` : ''}${parseFloat(e.fiber_g||0) ? ` &middot; ${parseFloat(e.fiber_g).toFixed(0)}g Fb` : ''}${parseInt(e.sodium_mg||0) ? ` &middot; ${parseInt(e.sodium_mg)}mg Na` : ''}${parseInt(e.potassium_mg||0) ? ` &middot; ${parseInt(e.potassium_mg)}mg K` : ''}</div>
             </div>
             <div class="food-cal">${(e.calories||0).toLocaleString()}</div>
             ${noStapleStar(e.food_name) ? '' : `<button class="meal-badge" onclick="stapleFromFood('${e.id}')" title="Add to my staples">&#9734;</button>`}
-            <button class="meal-badge" onclick="cycleMealTime('${e.id}','${e.meal_time}')" title="Change meal">&#9998;</button>
+            <button class="meal-badge" onclick="cycleMealTime('${e.id}','${String(e.meal_time || '').replace(/[^A-Za-z ]/g, '')}')" title="Change meal">&#9998;</button>
             <button class="food-del" onclick="delFood('${e.id}')">&#215;</button>
           </div>`).join('')}
       </div>`).join('');
@@ -5192,7 +5309,7 @@ function render() {
       <div class="card-lbl">Workout</div>
       <div class="card-body">
         <div style="display:flex;align-items:center;gap:8px;margin-bottom:8px">
-          <span style="font-size:13px;color:var(--muted);flex:1">${daily?.session_type || SESSIONS[ntDateObj().getDay()]}</span>
+          <span style="font-size:13px;color:var(--muted);flex:1">${escHtml(daily?.session_type || SESSIONS[ntDateObj().getDay()])}</span>
           <button class="meal-badge" onclick="openSessionPicker()" title="Change session" style="opacity:0.7;font-size:13px">&#9998;</button>
         </div>
         <div style="display:flex;gap:8px">
@@ -5670,7 +5787,7 @@ async function analyze() {
       );
     }
     if (desc) payload.description = desc;
-    const resp = await fetch(FN_URL, {
+    const resp = await sbFetch(FN_URL, {
       method: 'POST',
       headers: {'Content-Type': 'application/json'},
       body: JSON.stringify(payload),
@@ -5754,7 +5871,7 @@ async function loadRecentMeals() {
   if (!unique.length) { el.innerHTML = '<div style="font-size:12px;color:var(--muted);padding:6px 0">None yet</div>'; return; }
   el.innerHTML = unique.map(r => `
     <button class="recent-chip" onclick="relogItem(${JSON.stringify(r.food_name).replace(/"/g,'&quot;')},${r.calories},${r.protein_g},${r.added_sugar_g},${r.fat_g||0},${r.carbs_g||0},${r.fiber_g||0},${r.sodium_mg||0},${r.potassium_mg||0},${r.sat_fat_g ?? 'null'})">
-      <div class="rc-name">${r.food_name}</div>
+      <div class="rc-name">${escHtml(r.food_name)}</div>
       <div class="rc-mac">${r.calories} cal &middot; ${parseFloat(r.protein_g).toFixed(0)}g P &middot; ${parseFloat(r.added_sugar_g).toFixed(0)}g S</div>
     </button>`).join('');
 }
@@ -6082,7 +6199,7 @@ async function loadMealItems() {
         const abbr = mealAbbr[i.meal_time] || i.meal_time;
         html += `<div class="mi-row">
           <div class="mi-meal">${abbr}</div>
-          <div class="mi-name">${i.food_name}</div>
+          <div class="mi-name">${escHtml(i.food_name)}</div>
           <div class="mi-nums">
             <span class="mn-cal">${(i.calories||0).toLocaleString()}</span>
             <span class="mn-prot">${parseFloat(i.protein_g||0).toFixed(0)}g P</span>
@@ -6589,7 +6706,7 @@ function renderHistory(rows) {
     html += `
       <div class="hist-row" ${preStart ? 'style="opacity:0.55"' : ''}>
         <div class="hr-date">${mo}<span>${dy}</span></div>
-        <div class="hr-session">${r.session_type}</div>
+        <div class="hr-session">${escHtml(r.session_type)}</div>
         <div class="hr-cal" style="color:${calClr}">${hasData ? cal.toLocaleString() : '—'}</div>
         <div class="hr-prot" style="color:${protClr}">${hasData ? prot.toFixed(0)+'g' : '—'}</div>
         <div class="hr-sugar" style="color:${sugarClr}">${hasData ? sugar.toFixed(0)+'g' : '—'}</div>
@@ -6689,7 +6806,7 @@ async function loadWorkoutHistory() {
         const hasSets = ed.sets.some(s => s.w || s.r || s.done);
         if (!hasSets) return;
         html += `<div class="wo-hist-ex">
-          <div class="wo-hist-ex-name">${ex.name}</div>`;
+          <div class="wo-hist-ex-name">${escHtml(ex.name)}</div>`;
         ed.sets.forEach((s, si) => {
           const hasVal = s.w || s.r;
           html += `<div class="wo-hist-set">
@@ -6722,7 +6839,7 @@ async function loadWorkoutHistory() {
           const hasSets = xtr.sets_data && xtr.sets_data.some(s => s.w || s.r || s.done);
           if (!hasSets) return;
           html += `<div class="wo-hist-ex">
-            <div class="wo-hist-ex-name">${xtr.name} <span style="font-size:10px;color:var(--muted)">(added)</span></div>`;
+            <div class="wo-hist-ex-name">${escHtml(xtr.name)} <span style="font-size:10px;color:var(--muted)">(added)</span></div>`;
           xtr.sets_data.forEach((s, si) => {
             if (!s.w && !s.r && !s.done) return;
             html += `<div class="wo-hist-set">
