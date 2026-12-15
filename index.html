@@ -956,6 +956,17 @@ body {
   </div>
 </div>
 
+<!-- Meal Time Picker (the pencil on a food row) -->
+<div class="overlay" id="mealOverlay" style="z-index:400">
+  <div class="form-sheet" style="text-align:center">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title" id="meal-picker-name" style="margin-bottom:6px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden"></div>
+    <div style="font-size:12px;color:var(--muted);margin-bottom:18px">Move to</div>
+    <div id="meal-picker-btns" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:18px"></div>
+    <button class="overlay-close" onclick="document.getElementById('mealOverlay').classList.remove('show')">Cancel</button>
+  </div>
+</div>
+
 <!-- Workout shake builder (12/3/2026): milk type + glass size + oats, numbers checked against USDA -->
 <div class="overlay" id="shakeOverlay" style="z-index:400">
   <div class="form-sheet">
@@ -5205,7 +5216,7 @@ function render() {
             </div>
             <div class="food-cal">${(e.calories||0).toLocaleString()}</div>
             ${noStapleStar(e.food_name) ? '' : `<button class="meal-badge" onclick="stapleFromFood('${e.id}')" title="Add to my staples">&#9734;</button>`}
-            <button class="meal-badge" onclick="cycleMealTime('${e.id}','${String(e.meal_time || '').replace(/[^A-Za-z ]/g, '')}')" title="Change meal">&#9998;</button>
+            <button class="meal-badge" onclick="pickMealTime('${e.id}')" title="Change meal">&#9998;</button>
             <button class="food-del" onclick="delFood('${e.id}')">&#215;</button>
           </div>`).join('')}
       </div>`).join('');
@@ -5660,16 +5671,43 @@ async function saveNoteOverlay() {
 document.getElementById('noteOverlay').addEventListener('click', e => {
   if (e.target === document.getElementById('noteOverlay')) document.getElementById('noteOverlay').classList.remove('show');
 });
-async function cycleMealTime(id, current) {
-  const order = ['Morning','Lunch','Afternoon','Evening'];
-  const next = order[(order.indexOf(current) + 1) % order.length];
-  if (!confirm(`Change meal from "${current}" to "${next}"?`)) return;
-  foods = foods.map(f => f.id === id ? {...f, meal_time: next} : f);
+// Pencil on a food row: pick the time of day in one tap (Michael, 12/14/2026:
+// "it would be nice that ... the options appear for me to click. instead of
+// editing multiple times"). It used to step Morning > Lunch > Afternoon > Evening
+// one at a time, asking each time.
+const MEAL_TIMES = ['Morning', 'Lunch', 'Afternoon', 'Evening'];
+let _mealPickId = null;
+function pickMealTime(id) {
+  const entry = foods.find(f => f.id === id);
+  if (!entry) return;
+  _mealPickId = id;
+  document.getElementById('meal-picker-name').textContent = entry.food_name;
+  document.getElementById('meal-picker-btns').innerHTML = MEAL_TIMES.map(m => m === entry.meal_time
+    ? `<button class="tbtn" disabled style="background:var(--surface2);color:var(--muted);cursor:default">${m} &#10003;</button>`
+    : `<button class="tbtn primary" onclick="setMealTime('${m}')">${m}</button>`).join('');
+  document.getElementById('mealOverlay').classList.add('show');
+}
+async function setMealTime(meal) {
+  const id = _mealPickId;
+  _mealPickId = null;
+  document.getElementById('mealOverlay').classList.remove('show');
+  if (!id || !MEAL_TIMES.includes(meal)) return;
+  const before = foods;
+  foods = foods.map(f => f.id === id ? {...f, meal_time: meal} : f);
   render();
-  await sbPatch('food_log', {id}, {meal_time: next});
+  try {
+    await sbPatch('food_log', {id}, {meal_time: meal});
+  } catch (e) {
+    foods = before; render();
+    alert('Could not move it. Check your connection and try again.');
+    return;
+  }
   histMealsLoaded = false;
   if (histSubTab === 'meals') loadMealItems();
 }
+document.getElementById('mealOverlay').addEventListener('click', e => {
+  if (e.target === document.getElementById('mealOverlay')) document.getElementById('mealOverlay').classList.remove('show');
+});
 async function delFood(id) {
   const entry = foods.find(e => e.id === id);
   const name = entry ? entry.food_name : 'this item';
